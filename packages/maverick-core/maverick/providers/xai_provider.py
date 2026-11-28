@@ -30,7 +30,14 @@ class XaiClient(_GatewayClient):
         "grok-4.20-0309-non-reasoning": 0.20 / 1.25,
     }
 
-    def __init__(self, api_key: str | None = None, base_url: str | None = None, *, environment=None):
+    def __init__(
+        self,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        *,
+        default_headers: dict[str, str] | None = None,
+        environment=None,
+    ):
         env = os.environ if environment is None else environment
         key = (
             api_key
@@ -42,5 +49,6 @@ class XaiClient(_GatewayClient):
             api_key=key,
             base_url=url,
             allow_openai_env_fallback=False,
+            default_headers=default_headers,
             environment=environment,
         )

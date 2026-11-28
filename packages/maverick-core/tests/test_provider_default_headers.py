@@ -73,3 +73,17 @@ def test_llm_rejects_non_dict_default_headers_before_factory(monkeypatch):
     with pytest.raises(ValueError, match="default_headers must be a table"):
         LLM(model="claude-opus-4-8")._get_client("anthropic")
     assert seen == {}
+
+
+def test_openai_compatible_providers_forward_default_headers():
+    from maverick.providers import get_provider_client
+
+    for name, kw in (
+        ("gemini", {"api_key": "gk-test"}),  # pragma: allowlist secret
+        ("openrouter", {"api_key": "or-test"}),  # pragma: allowlist secret
+        ("ollama", {}),
+    ):
+        client = get_provider_client(name, default_headers={"x-residency": "eu"}, **kw)
+        assert client._sync.default_headers.get("x-residency") == "eu"
+        assert client._async.default_headers.get("x-residency") == "eu"
+
