@@ -963,3 +963,29 @@ def test_changing_the_passphrase_needs_a_current_code_when_the_app_is_on(clock):
     with pytest.raises(HTTPException):
         local_owner.login(request(), email=EMAIL, password=PASSPHRASE)
     assert isinstance(local_owner.login(request(), email=EMAIL, password=new), second.Challenge)
+
+
+@pytest.mark.asyncio
+async def test_mfa_form_rejects_oversized_chunked_body_without_content_length():
+    from fastapi import HTTPException
+    from maverick_dashboard import local_owner_mfa_routes
+    from starlette.requests import Request
+
+    chunks = [b"code=" + b"a" * 8192, b"b" * 9000, b""]
+
+    async def receive():
+        body = chunks.pop(0) if chunks else b""
+        return {"type": "http.request", "body": body, "more_body": bool(chunks)}
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/account/second-factor",
+        "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
+        "query_string": b"",
+    }
+    req = Request(scope, receive)
+    with pytest.raises(HTTPException) as exc:
+        await local_owner_mfa_routes._fields(req, {"code"})
+    assert exc.value.status_code == 413
+

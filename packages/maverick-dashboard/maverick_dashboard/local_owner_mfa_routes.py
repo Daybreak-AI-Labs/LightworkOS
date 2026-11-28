@@ -127,26 +127,42 @@ def _retry_after(response, exc: HTTPException) -> None:
 WORKSPACE_FIELD = "_expected_tenant"
 
 
+_MAX_MFA_FORM_BYTES = 16384
+
+
 async def _fields(request: Request, allowed: set[str]) -> dict[str, str]:
     """One value for each named form field, from a bounded urlencoded body.
 
-    Read through ``request.form()``, which caches the parsed form: when a
-    workspace is selected the stale-tab check has already read the body that
-    way, and the raw stream can be read only once."""
+    Enforces the 16 KB cap on the actual streamed bytes (including chunked
+    requests with no ``Content-Length``) while remaining compatible with the
+    stale-tab middleware that may have already read and cached the body."""
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
         raise HTTPException(415, "Submit the form from this page.")
     try:
         length = int(request.headers.get("content-length") or 0)
     except ValueError:
         length = 0
-    if length > 16384:
+    if length > _MAX_MFA_FORM_BYTES:
         raise HTTPException(413, "The form exceeds its supported size.")
+    cached_body = getattr(request, "_body", None)
+    if isinstance(cached_body, (bytes, bytearray)):
+        if len(cached_body) > _MAX_MFA_FORM_BYTES:
+            raise HTTPException(413, "The form exceeds its supported size.")
+    elif getattr(request, "_form", None) is None:
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > _MAX_MFA_FORM_BYTES:
+                raise HTTPException(413, "The form exceeds its supported size.")
+        request._body = bytes(body)
     allowed = set(allowed) | {WORKSPACE_FIELD}
     try:
         form = await request.form(max_fields=len(allowed))
     except Exception as exc:  # malformed body or too many fields
         raise HTTPException(422, "Check the submitted form values.") from exc
     items = list(form.multi_items())
+    if sum(len(k.encode("utf-8")) + len(v.encode("utf-8")) for k, v in items if isinstance(v, str)) > _MAX_MFA_FORM_BYTES:
+        raise HTTPException(413, "The form exceeds its supported size.")
     names = [name for name, _value in items]
     if set(names) - allowed or len(names) != len(set(names)) or not all(isinstance(v, str) for _n, v in items):
         raise HTTPException(422, "Submit one value for each field.")

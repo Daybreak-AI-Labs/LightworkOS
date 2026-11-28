@@ -443,9 +443,10 @@ def _work_area(S, C) -> tuple:
           warning="Agent commands may run directly on the server when no container is "
                   "available."),
         S("sandbox", "contained_commands_without_approval", "Run commands in a closed container without asking",
-          "Commands an agent runs in a Docker, Podman or gVisor container with its network off run "
-          "at once and are recorded in the audit log. Commands on this computer itself always ask "
-          "first. Off unless turned on for an enterprise install.", "toggle", group, True, "maverick.sandbox.contained_commands",
+          "Commands an agent runs in a non-root Docker, Podman or gVisor container with its network off "
+          "run at once and are recorded in the audit log. Commands on this computer itself or in root "
+          "containers always ask first. Off by default; turn on only if you want unattended container commands.",
+          "toggle", group, False, "maverick.sandbox.contained_commands",
           subgroup="Work area", weaker=True,
           warning="Agents will run commands in a closed container without asking anyone first."),
         S("sandbox", "reuse_container", "Keep one container for a whole task",
