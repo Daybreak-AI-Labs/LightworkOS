@@ -266,8 +266,9 @@ def write_ledger(
     except Exception as e:  # pragma: no cover -- ledger never blocks
         log.debug("hindsight: ledger write skipped: %s", e)
         return False
+    from .audit import AuditRefused, EventKind, record
+
     try:
-        from .audit import EventKind, record
         written = record(
             EventKind.LEARNING_UPDATE, agent="hindsight",
             replay="hindsight", before=before_label,
@@ -275,6 +276,8 @@ def write_ledger(
             covered_now=report.covered_now,
             gained=len(report.gained), regressed=len(report.regressed),
         )
+    except AuditRefused:
+        raise
     except Exception:
         # The local summary is already committed; report incomplete evidence
         # without implying rollback or inviting an automatic duplicate append.

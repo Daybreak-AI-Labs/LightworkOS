@@ -94,7 +94,10 @@ def serve(tmp_path):
             preexec_fn=prepare)
         children.append(child)
         mark = "thread" if mode == "thread" else "goal" if mode.startswith("goal") else "started"
-        _wait_for(marks / mark, child, time.monotonic() + 60)
+        deadline = time.monotonic() + 60
+        _wait_for(marks / mark, child, deadline)
+        if mode == "goal":
+            _wait_for(marks / "started", child, deadline)
         return child, marks
 
     yield start

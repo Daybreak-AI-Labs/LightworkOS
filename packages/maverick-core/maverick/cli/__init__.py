@@ -5157,6 +5157,11 @@ def _run_until_stopped(server) -> None:
                     runner.run(server.stop())
                 finally:
                     _finish_sigterm(stopping)
+            finally:
+                # If SIGTERM arrived on a path that did not raise KeyboardInterrupt
+                # (for example while server.run() was already finishing), end
+                # before Runner.__exit__ blocks in shutdown_default_executor().
+                _finish_sigterm(stopping)
     except KeyboardInterrupt:
         click.echo("\nshutting down...")
         asyncio.run(server.stop())

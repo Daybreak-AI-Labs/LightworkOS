@@ -29,7 +29,7 @@ def create_privacy_drop_management_page_router(
     router = APIRouter(tags=["privacy-drop-management-workbench"])
 
     @router.get("/privacy/drop", response_class=HTMLResponse, include_in_schema=False)
-    async def workbench(request: Request) -> HTMLResponse:
+    def workbench(request: Request) -> HTMLResponse:
         require_permission(request, "view")
         _tenant_selected()
         if any(

@@ -155,7 +155,7 @@ def _overview(request):
 
 
 @router.get("/project-reviews")
-async def reviews_page(request: Request):
+def reviews_page(request: Request):
     from .app import templates
 
     require_enabled(request)

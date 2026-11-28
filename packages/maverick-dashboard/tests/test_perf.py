@@ -297,3 +297,29 @@ def test_cost_csv_max_december_month_400(monkeypatch, tmp_path: Path):
     client = _client()
     resp = client.get("/api/v1/cost.csv?month=9999-12")
     assert resp.status_code == 400
+
+
+def test_api_ttl_cache_eviction_and_loop_scoped_locks():
+    import asyncio
+
+    from maverick_dashboard import api
+
+    cache: dict[str, tuple[float, object]] = {
+        "expired": (1.0, "old"),
+        "k1": (100.0, "v1"),
+        "k2": (101.0, "v2"),
+        "k3": (102.0, "v3"),
+    }
+    api._prune_ttl_cache(cache, now=105.0, ttl=10.0, max_entries=2)
+    assert "expired" not in cache
+    assert set(cache) == {"k2", "k3"}
+
+    async def _get_lock_id():
+        lock = api._loop_lock(api._PERF_SLA_LOCKS)
+        async with lock:
+            return id(lock)
+
+    first = asyncio.run(_get_lock_id())
+    second = asyncio.run(_get_lock_id())
+    assert first != second
+

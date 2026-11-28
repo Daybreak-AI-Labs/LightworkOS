@@ -18,6 +18,7 @@ import secrets
 import stat
 import threading
 import time
+import weakref
 from typing import NoReturn
 
 from fastapi import (
@@ -388,12 +389,41 @@ def _require_halt_permission(request: Request) -> bool:
 
 
 _PERF_SLA_CACHE_TTL_SECONDS = 60.0
-_PERF_SLA_LOCK = asyncio.Lock()
+_PERF_SLA_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
 _PERF_SLA_CACHE: tuple[float, list[dict], str | None] | None = None
 _PERF_HISTORY_MAX_FILES = 128
 _COMPLIANCE_PACKET_CACHE_TTL_SECONDS = 60.0
-_COMPLIANCE_PACKET_LOCK = asyncio.Lock()
+_COMPLIANCE_PACKET_CACHE_MAX_ENTRIES = 64
+_COMPLIANCE_PACKET_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
 _COMPLIANCE_PACKET_CACHE: dict[tuple[str, str], tuple[float, str]] = {}
+
+
+def _loop_lock(
+    locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock],
+) -> asyncio.Lock:
+    """Return an ``asyncio.Lock`` bound to the currently running event loop."""
+    loop = asyncio.get_running_loop()
+    lock = locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        locks[loop] = lock
+    return lock
+
+
+def _prune_ttl_cache(cache: dict, now: float, ttl: float, max_entries: int) -> None:
+    """Evict expired entries and bound ``cache`` to ``max_entries`` oldest-first."""
+    for key, entry in list(cache.items()):
+        if now - entry[0] >= ttl:
+            cache.pop(key, None)
+    overflow = len(cache) - max_entries
+    if overflow > 0:
+        oldest = sorted(cache.items(), key=lambda item: item[1][0])[:overflow]
+        for key, _entry in oldest:
+            cache.pop(key, None)
 
 
 def _active_cache_context() -> tuple[str, str]:
@@ -6553,6 +6583,7 @@ _TOOL_INDEX_CACHE: list[dict] | None = None
 _TOOL_SCHEMA_CACHE: dict[str, dict] | None = None
 _TOOL_CATALOG_CACHE: dict[str, tuple[float, list[dict], dict[str, dict]]] = {}
 _TOOL_CATALOG_TTL_SECONDS = 30.0
+_TOOL_CATALOG_MAX_ENTRIES = 256
 _TOOL_INDEX_LOCK = threading.Lock()
 
 
@@ -6614,7 +6645,14 @@ def _live_tool_index(
 
     idx, schemas = project_tools(live)
     with _TOOL_INDEX_LOCK:
-        _TOOL_CATALOG_CACHE[scope] = (time.monotonic(), idx, schemas)
+        updated_at = time.monotonic()
+        _TOOL_CATALOG_CACHE[scope] = (updated_at, idx, schemas)
+        _prune_ttl_cache(
+            _TOOL_CATALOG_CACHE,
+            updated_at,
+            _TOOL_CATALOG_TTL_SECONDS,
+            _TOOL_CATALOG_MAX_ENTRIES,
+        )
     return idx
 
 
@@ -7714,10 +7752,14 @@ def _security_register_snapshot() -> dict:
         if cached is not None and now - cached[0] < _SECURITY_REGISTER_CACHE_TTL_SECONDS:
             return cached[1]
         snapshot = _security_register_snapshot_uncached()
-        _security_register_cache[cache_key] = (time.monotonic(), snapshot)
-        for key, (created_at, _value) in list(_security_register_cache.items()):
-            if time.monotonic() - created_at >= _SECURITY_REGISTER_CACHE_TTL_SECONDS:
-                _security_register_cache.pop(key, None)
+        updated_at = time.monotonic()
+        _security_register_cache[cache_key] = (updated_at, snapshot)
+        _prune_ttl_cache(
+            _security_register_cache,
+            updated_at,
+            _SECURITY_REGISTER_CACHE_TTL_SECONDS,
+            64,
+        )
         return snapshot
 
 
@@ -11068,8 +11110,9 @@ async def copilot_endpoint(request: Request, payload: CopilotIn, response: Respo
     page. Answers product questions grounded in the page the user is on.
     A closed, deterministic page guide works without a provider; a configured
     provider adds unverified conversational guidance using the same server-owned
-    context as prompt material. Read-only by design: it explains and points, it
-    never acts."""
+    context as prompt material. Read-only by default: it explains and points;
+    opt-in governed actions run through ``copilot_operations`` under the same
+    authorization and current-state checks as the direct UI."""
     require_permission(request, "view")
     from starlette.concurrency import run_in_threadpool as run_detail_in_threadpool
 
@@ -12306,17 +12349,21 @@ async def compliance_packet_download(request: Request) -> Response:
     if cached is not None and now - cached[0] < _COMPLIANCE_PACKET_CACHE_TTL_SECONDS:
         body = cached[1]
     else:
-        async with _COMPLIANCE_PACKET_LOCK:
+        async with _loop_lock(_COMPLIANCE_PACKET_LOCKS):
             now = time.monotonic()
             cached = _COMPLIANCE_PACKET_CACHE.get(cache_key)
             if cached is not None and now - cached[0] < _COMPLIANCE_PACKET_CACHE_TTL_SECONDS:
                 body = cached[1]
             else:
                 body = await run_in_threadpool(_build_compliance_packet_body)
-                _COMPLIANCE_PACKET_CACHE[cache_key] = (time.monotonic(), body)
-                for key, (created_at, _value) in list(_COMPLIANCE_PACKET_CACHE.items()):
-                    if time.monotonic() - created_at >= _COMPLIANCE_PACKET_CACHE_TTL_SECONDS:
-                        _COMPLIANCE_PACKET_CACHE.pop(key, None)
+                updated_at = time.monotonic()
+                _COMPLIANCE_PACKET_CACHE[cache_key] = (updated_at, body)
+                _prune_ttl_cache(
+                    _COMPLIANCE_PACKET_CACHE,
+                    updated_at,
+                    _COMPLIANCE_PACKET_CACHE_TTL_SECONDS,
+                    _COMPLIANCE_PACKET_CACHE_MAX_ENTRIES,
+                )
     return Response(
         content=body,
         media_type="application/json",
@@ -13589,7 +13636,7 @@ async def _cached_perf_sla() -> tuple[list[dict], str | None]:
         if now < expires_at:
             return rows, error
 
-    async with _PERF_SLA_LOCK:
+    async with _loop_lock(_PERF_SLA_LOCKS):
         now = time.monotonic()
         if _PERF_SLA_CACHE is not None:
             expires_at, rows, error = _PERF_SLA_CACHE
