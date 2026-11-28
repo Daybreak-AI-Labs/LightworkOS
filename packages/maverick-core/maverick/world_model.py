@@ -2833,6 +2833,15 @@ class WorldModel:
         )
         return [(int(row[0]), row[1], row[2]) for row in rows]
 
+    def list_active_goals(self, limit: int = 50) -> list[Goal]:
+        """Pending or active goals ordered by most recent update, newest first."""
+        rows = self._read_all(
+            "SELECT * FROM goals WHERE status IN ('pending', 'in_progress', 'running') "
+            "ORDER BY updated_at DESC LIMIT ?",
+            (max(1, int(limit)),),
+        )
+        return _goals_from_rows(rows)
+
     def goals_due_by(self, horizon: float, *, owner: str | None = None,
                      limit: int = 2000) -> list[Goal]:
         """The pending or active goals with a non-zero deadline at or before

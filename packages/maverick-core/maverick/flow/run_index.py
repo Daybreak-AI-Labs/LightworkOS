@@ -118,9 +118,10 @@ def _connection(root: Path, *, rebuild_all=False):
         if not path.exists():
             atomic_create_bytes(path, b"")
         ensure_private_file(path)
-        c = sqlite3.connect(str(path), isolation_level=None)
+        c = sqlite3.connect(str(path), timeout=10.0, isolation_level=None)
         try:
             try:
+                c.execute("PRAGMA busy_timeout=10000")
                 c.executescript(_SCHEMA)
             except sqlite3.DatabaseError as exc:
                 if not any(word in str(exc).lower() for word in ("malformed", "not a database")):
@@ -128,7 +129,8 @@ def _connection(root: Path, *, rebuild_all=False):
                 c.close()
                 # The index is disposable; canonical rows/artifacts are untouched.
                 atomic_write_bytes(path, b"")
-                c = sqlite3.connect(str(path), isolation_level=None)
+                c = sqlite3.connect(str(path), timeout=10.0, isolation_level=None)
+                c.execute("PRAGMA busy_timeout=10000")
                 c.executescript(_SCHEMA)
             c.row_factory = sqlite3.Row
             marker = parent / ".run-index-rebuild"

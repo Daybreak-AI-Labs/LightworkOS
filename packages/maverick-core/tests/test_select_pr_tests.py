@@ -128,6 +128,20 @@ def test_installer_app_counts_as_a_package(tree):
     assert result["paths"] == ["apps/installer-cli/tests/test_wizard.py"]
 
 
+@pytest.mark.parametrize(
+    "asset",
+    [
+        "packages/maverick-dashboard/maverick_dashboard/templates/chat.html",
+        "packages/maverick-dashboard/maverick_dashboard/static/lightwork.css",
+        "packages/maverick-dashboard/maverick_dashboard/static/copilot.js",
+    ],
+)
+def test_package_template_and_static_assets_select_package_tests(tree, asset):
+    result = _select(tree, asset)
+    assert result["mode"] == "paths"
+    assert "packages/maverick-dashboard/tests/test_app.py" in result["paths"]
+
+
 def test_changed_test_file_is_selected_itself(tree):
     result = _select(tree, "packages/maverick-dashboard/tests/test_app.py")
     assert result == {

@@ -120,17 +120,17 @@ class ProviderAuditStore(Protocol):
         self,
         expectation_id: str,
         *,
-        expected_revision: int,  # noqa
-        reason_code: str,  # noqa
-        idempotency_key: str,  # noqa
+        expected_revision: int,  # noqa: V107
+        reason_code: str,  # noqa: V107
+        idempotency_key: str,  # noqa: V107
     ): ...
 
     def replay_dead_letter(
         self,
         expectation_id: str,
         *,
-        expected_revision: int,  # noqa
-        idempotency_key: str,  # noqa
+        expected_revision: int,  # noqa: V107
+        idempotency_key: str,  # noqa: V107
     ): ...
 
     def verify_integrity(self): ...
@@ -142,9 +142,9 @@ class ProviderAuditWorker(Protocol):
         *,
         worker_id: str,
         limit: int,
-        lease_seconds: int,  # noqa
-        event_limit: int,  # noqa
-        backoff_seconds: int,  # noqa
+        lease_seconds: int,  # noqa: V107
+        event_limit: int,  # noqa: V107
+        backoff_seconds: int,  # noqa: V107
     ): ...
 
 
@@ -158,23 +158,23 @@ class ProviderAuditReadGrantAuthority(Protocol):
         *,
         provider_id: str,
         binding_id: str,
-        expected_binding_revision: int,  # noqa
-        expected_binding_sha256: str,  # noqa
-        capability_revision: int,  # noqa
-        valid_until: float,  # noqa
-        retained_until: float,  # noqa
-        expected_revision: int,  # noqa
-        idempotency_key: str,  # noqa
+        expected_binding_revision: int,  # noqa: V107
+        expected_binding_sha256: str,  # noqa: V107
+        capability_revision: int,  # noqa: V107
+        valid_until: float,  # noqa: V107
+        retained_until: float,  # noqa: V107
+        expected_revision: int,  # noqa: V107
+        idempotency_key: str,  # noqa: V107
     ): ...
 
     def revoke_read_grant(
         self,
         grant_id: str,
         *,
-        expected_revision: int,  # noqa
-        expected_integrity_sha256: str,  # noqa
-        reason_sha256: str,  # noqa
-        idempotency_key: str,  # noqa
+        expected_revision: int,  # noqa: V107
+        expected_integrity_sha256: str,  # noqa: V107
+        reason_sha256: str,  # noqa: V107
+        idempotency_key: str,  # noqa: V107
     ): ...
 
 

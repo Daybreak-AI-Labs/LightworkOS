@@ -45,7 +45,7 @@ def _backend(world, name, monkeypatch):
 
     backend = object.__new__(postgres.PostgresWorldModel)
     monkeypatch.setattr(backend, "_tx", transaction)
-    monkeypatch.setattr(postgres, "_tenant_scope", lambda: ("tenant_id=%s", ["acme"]))
+    monkeypatch.setattr(postgres, "_tenant_scope", lambda col="tenant_id": (f"{col}=%s", ["acme"]))
     return backend, calls
 
 
@@ -139,3 +139,31 @@ def test_sidebar_calls_root_summary_query_with_active_selection(world, monkeypat
         "active": True, "pinned": False, "archived": False, "stop_kind": "",
         "updated_at": world.get_goal(root).updated_at,
     }
+
+
+@pytest.mark.parametrize("backend_name", ["sqlite", "postgres-contract"])
+def test_projection_and_episode_batch_parity_across_backends(world, monkeypatch, backend_name):
+    g1 = world.create_goal("Due soon", owner="alice")
+    g2 = world.create_goal("Done", owner="alice")
+    world.set_goal_status(g2, "done", "ok")
+    g3 = world.create_goal("Other owner", owner="bob")
+    with world._writing() as connection:
+        connection.execute("UPDATE goals SET deadline = 100.0 WHERE id = ?", (g1,))
+        connection.execute("UPDATE goals SET deadline = 50.0 WHERE id = ?", (g2,))
+        connection.execute("UPDATE goals SET deadline = 90.0 WHERE id = ?", (g3,))
+    ep1 = world.start_episode(g1)
+    world.end_episode(ep1, "run1", "done", cost_dollars=0.25)
+    ep2 = world.start_episode(g2)
+    world.end_episode(ep2, "run2", "done", cost_dollars=0.5)
+    backend, _calls = _backend(world, backend_name, monkeypatch)
+
+    assert [row[0] for row in backend.goal_states(owner="alice")] == [g1, g2]
+    assert [row.id for row in backend.goals_due_by(120.0, owner="alice")] == [g1]
+    assert {row.id for row in backend.list_active_goals()} == {g1, g3}
+    by_goal = backend.episodes_by_goal([g1, g2, 999999], per_goal=5)
+    assert [e.id for e in by_goal[g1]] == [ep1]
+    assert [e.id for e in by_goal[g2]] == [ep2]
+    assert by_goal[999999] == []
+    owner_eps = backend.episodes_for_owner_goals("alice", goal_limit=10, limit=10)
+    assert [e.id for e in owner_eps] == [ep2, ep1]
+
