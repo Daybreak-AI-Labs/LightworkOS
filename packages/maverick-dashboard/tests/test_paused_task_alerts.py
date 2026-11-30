@@ -68,8 +68,9 @@ def test_every_pause_for_input_in_five_tasks_alerts_the_owner(client_and_actor):
     inbox = client.get("/api/v1/notifications/personal").json()["items"]
     asks = [row for row in inbox if row["category"] == "needs-decision"]
     assert sorted(row["goal_id"] for row in asks) == sorted(goal for goal, _question in paused)
+    question_ids = dict(paused)
     for row in asks:
-        assert row["href"] == f"/chat/goal/{row['goal_id']}#question-panel"
+        assert row["href"] == f"/chat/goal/{row['goal_id']}#question-{question_ids[row['goal_id']]}"
         assert row["label"] == "Needs your answer"
     assert other not in {row["goal_id"] for row in asks}
 

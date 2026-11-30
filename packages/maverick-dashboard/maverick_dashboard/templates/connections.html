@@ -2,7 +2,7 @@
 {% block title %}Connections · Lightwork{% endblock %}
 {% block content %}
 <style>
-  .cx { max-width: 820px; }
+  .cx { max-width: 64rem; min-width: 0; }
   .cx__sub { color: var(--muted); font-size: var(--text-sm); margin-bottom: var(--space-4); }
   .cx__form { border: 1px solid var(--glass-border, var(--border)); border-radius: var(--radius-lg);
               background: var(--glass-soft, var(--surface-1)); box-shadow: var(--glass-edge);
@@ -10,6 +10,9 @@
               padding: var(--space-4); margin-bottom: var(--space-5); }
   .cx__fld { margin-bottom: var(--space-3); }
   .cx__fld label { display: block; font-size: var(--text-sm); font-weight: var(--font-semibold); margin-bottom: 3px; }
+  .cx__fld > .input, .cx__fld > .select, #cx-aws > .input { width: 100%; min-width: 0; }
+  .cx__fld + .cx__fld { margin-block-start: var(--space-3); }
+  .cx__fld > .input + label { margin-block-start: var(--space-2); }
   .cx__fld .sub { font-weight: var(--font-normal); color: var(--muted); }
   .cx__grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
   .advanced{ border: 1px solid var(--glass-border, var(--border)); border-radius: var(--radius-md);
@@ -31,20 +34,15 @@
   .cx__msg { font-size: var(--text-sm); color: var(--muted); min-height: 1.2em; }
   .cx__people { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: var(--space-1); max-height: 14rem; overflow: auto; }
   .cx__people label { font-weight: normal; display: flex; gap: var(--space-2); }
+  #cx-add, #connection-setup, #cx-key-setup, #cx-saved { scroll-margin-top: 5rem; }
+  .cx__methods { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 </style>
 
-{% from "_hero.html" import hero, state %}
-{% call hero('Integrations', 'Connections',
-             subtitle='Connect the services you use',
-             lede='Connect an account by signing in to it, or save a key from
-                   another service. Your workflows can then use the saved
-                   connection.') %}
-  {{ state('Account access', 'Saved connections',
-           badge='Stored securely', badge_class='ok',
-           copy='Keys are encrypted when you save them and never shown again.
-                 Administrators manage connections; workflows use them only
-                 with the access you approve.') }}
-{% endcall %}
+{% from "_hero.html" import hero %}
+{% set connection_actions %}
+  {% if connections_enabled %}<a class="btn btn--primary" href="#cx-add">Add connection</a>{% endif %}
+{% endset %}
+{{ hero('', 'Connections', lede='Manage the accounts and services Lightwork can use.', actions=connection_actions|trim, compact=true) }}
 {% if enterprise_connectors_limited %}<p class="panel" role="note">While Enterprise mode is on, workflows run by signed-in people can't use the connector tools marked “Not available in Enterprise mode yet” on the <a href="/tools">Tools page</a>{% if enterprise_connector_examples %}, including {{ enterprise_connector_examples | join(', ') }},{% endif %} even with a saved connection.</p>{% endif %}
 
 <div class="cx">
@@ -57,10 +55,18 @@
   {{ module_gate('connections', 'Connections',
                  detail='A connection is how Lightwork uses another service: either paste a key the service gave you, or sign in to the account so access renews itself. Account sign-in supports Google Drive, Google Cloud Storage, Jira Cloud and Microsoft 365 email.') }}
   {% else %}
-  <p class="cx__sub">Connect a service with a <strong>key</strong> it gave you, or use <strong>account sign-in</strong> so access renews itself. Account sign-in supports Google Drive, Google Cloud Storage, Jira Cloud and Microsoft 365 email.</p>
-  {% include "_connection_setup.html" %}
   {% include "_account_inventory.html" %}
-  {% if can_manage_keys %}<div class="section-head"><h2>Add a connection with a key</h2></div>{% endif %}
+
+  <section id="cx-add" aria-labelledby="cx-add-title" class="panel" tabindex="-1">
+    <h2 id="cx-add-title">Add connection</h2>
+    <nav class="cx__methods" aria-label="Connection methods">
+      <a class="btn" href="#connection-setup">Sign in to an account</a>
+      {% if can_manage_keys %}<a class="btn" href="#cx-key-setup">Use a service key</a>{% endif %}
+    </nav>
+  </section>
+  {% include "_connection_setup.html" %}
+
+  {% if can_manage_keys %}<div class="section-head" id="cx-key-setup" tabindex="-1"><h2>Use a service key</h2></div>{% endif %}
   <form class="cx__form" id="cx-form" data-can-manage="{{ 'true' if can_manage_keys else 'false' }}"{% if not can_manage_keys %} hidden{% endif %} autocomplete="off" data-draft-recovery="off">
     <div class="cx__fld">
       <label for="cx-catalog-search">Find a service</label><input class="input" id="cx-catalog-search" type="search" placeholder="Search supported service names">
@@ -76,8 +82,9 @@
       <p class="cx__sub" id="cx-name-as"></p>
     </div>
     <div class="cx__fld">
-      <label for="cx-token">Key from the service <span class="sub">— encrypted, never shown again</span></label>
-      <input class="input" id="cx-token" type="password" placeholder="Paste the key">
+      <label for="cx-token">Key from the service</label>
+      <input class="input" id="cx-token" type="password" aria-describedby="cx-token-note">
+      <p class="cx__sub" id="cx-token-note">Lightwork encrypts the key and does not display it again.</p>
       <p class="cx__sub"><a id="cx-key-help" href="#" target="_blank" rel="noopener noreferrer" hidden>Where do I find this key?<span class="sr-only"> (opens in a new tab)</span></a></p>
       <p class="cx__sub" id="cx-credential-help"></p>
     </div>
@@ -135,7 +142,7 @@
     </div>
   </form>
 
-  <div class="section-head"><h2>Saved connections</h2></div>
+  <div class="section-head"><h2>Saved connection settings</h2></div>
   <p class="cx__msg" id="cx-inventory-status" role="status" aria-live="polite">Loading saved connections.</p>
   <button class="btn" type="button" id="cx-retry">Refresh connections</button>
   <section id="cx-conflict" class="panel" hidden aria-labelledby="cx-conflict-title">
@@ -147,7 +154,7 @@
   </section>
   <div id="cx-saved">
   <ul class="cx__list" id="cx-list"></ul>
-  <p class="cx__sub" id="cx-empty" hidden>None yet — save your first connection above and it appears here, ready to test.</p>
+  <p class="cx__sub" id="cx-empty" hidden>No saved connections yet.</p>
   </div>
 
   <section aria-labelledby="to-connectors-title" id="to-connectors-panel" hidden>

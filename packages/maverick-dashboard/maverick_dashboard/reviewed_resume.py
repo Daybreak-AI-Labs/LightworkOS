@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from maverick import goal_resume
 from maverick.attachment_submissions import SubmissionConflict
 from maverick.authority_effects import authority_effect_fence
-from maverick.decision_requests import stranded
+from maverick.decision_requests import resume_refusal, stranded
 from maverick.goal_mutations import GoalMutationConflict
 from maverick.stop_reasons import stop_payload
 from maverick.task_execution_guard import TaskBusy
@@ -61,6 +61,8 @@ def specialist_setup_block(goal):
 
 
 def status(request, goal_id):
+    from maverick.runner import configured_max_dollars, configured_max_wall_seconds
+
     world, goal, _actor = current(request, goal_id)
     closed = ""
     try:
@@ -69,7 +71,9 @@ def status(request, goal_id):
         closed = str(exc)
     return {"goal_id": goal_id, "title": goal.title, "status": goal.status, "context": context_for(request),
             "expected_updated_at": float(goal.updated_at), "expected_owner": goal.owner or "",
-            "workspace_ceiling": limits(request, goal_id, None), "blocked": closed or specialist_setup_block(goal) or
+            "workspace_ceiling": limits(request, goal_id, None),
+            "default_max_dollars": configured_max_dollars(), "max_wall_seconds": configured_max_wall_seconds(),
+            "blocked": closed or specialist_setup_block(goal) or resume_refusal(world, goal_id) or
             ("Only stopped, failed or blocked tasks can be resumed." if goal.status not in {"blocked", "cancelled", "failed"}
              and not stranded(world, goal_id) else ""),
             "unanswered_questions": len(world.open_questions(goal_id=goal_id)),

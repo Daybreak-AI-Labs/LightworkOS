@@ -8,6 +8,10 @@
   var answerOnly = document.getElementById('chat-alternative-answer-only'), review = document.getElementById('chat-alternative-full-review');
   var status = document.getElementById('chat-alternative-status'), original = document.getElementById('chat-alternative-original'), link = document.getElementById('chat-alternative-open');
   var ready = null, plan = null, pending = '', busy = false, current = true, generation = 0, dirty = false, controllers = new Set(), recovery = null;
+  var opener = null, stopPending = false, waitingDecision = false;
+  var menu = document.getElementById('current-message-actions');
+  var terminal = !menu || menu.dataset.terminal === '1';
+  var mayOperate = document.getElementById('task-authority')?.dataset.operate !== '0';
   // The protected original belongs to the conversation it was started from, not to every task page in the tab.
   var key = 'lightwork:chat-message-original:' + expected + ':' + root.dataset.goal;
   try { pending = sessionStorage.getItem(key) || ''; } catch (_) { /* Encrypted draft recovery also retains the protected original. */ }
@@ -52,7 +56,7 @@
     if (value.confirmed && Number.isSafeInteger(value.goal) && value.goal > 0 && value.href === '/chat/goal/' + value.goal) { link.href = value.href; link.hidden = false; }
   }
   async function open(expectedContext, goal, action, source, isCurrent, turn) {
-    if (!current || busy || expectedContext !== expected || !Number.isSafeInteger(goal) || !['retry', 'edit', 'branch'].includes(action)) return false;
+    if (!current || busy || !mayOperate || stopPending || waitingDecision || expectedContext !== expected || !Number.isSafeInteger(goal) || !['retry', 'edit', 'branch'].includes(action)) return false;
     busy = true; document.getElementById('chat-alternative-review').disabled = true;
     var ticket = generation;
     try {
@@ -83,27 +87,33 @@
     history.append(node('h4', 'Connected account restrictions'));
     if (!value.accounts.length) history.append(node('p', 'No specific connected account was selected in the original task. Current connection permissions and approval rules still apply if you allow actions.'));
     value.accounts.forEach(function (account) { history.append(node('p', account.name)); });
-    history.append(node('p', value.answer_only ? 'Answer only. This conversation generates text without taking actions, including after Resume.' : 'Actions are allowed under your current permissions. This is new work and may repeat earlier changes.'),
+    var consequences = node('div', '');
+    consequences.id = 'chat-alternative-consequences';
+    consequences.append(node('p', value.answer_only ? 'Answer only. This conversation generates text without taking actions, including after Resume.' : 'Actions are allowed under your current permissions. This is new work and may repeat earlier changes.'),
       node('p', 'This attempt stops at $' + value.caps.max_dollars.toFixed(2) + ' or ' + limitMinutes(value.caps.max_wall_seconds) + ', whichever comes first.'));
     // Pressing Start after reading this review is the confirmation; a separate
     // "I reviewed" box only added a click.
     var start = node('button', 'Start separate conversation'); start.type = 'button'; start.id = 'chat-alternative-start'; start.className = 'btn btn--primary';
+    start.setAttribute('aria-describedby', consequences.id);
     start.addEventListener('click', async function () {
-      if (!plan || busy) return;
+      if (!plan || busy || !mayOperate || stopPending || waitingDecision) return;
       busy = true; start.disabled = true; var accepted = plan; remember(accepted.token); var ticket = generation;
       try {
         var result = await call('/apply', {token:accepted.token,confirmed:true}, ticket); outcome(result);
         if (result.confirmed && message.value === accepted.message && answerOnly.checked === accepted.answer_only) dirty = false;
         invalidate();
+        if (!root.hidden) (link.hidden ? status : link).focus();
       }
-      catch (failure) { if (current) { say(failure.message + ' Read original request before making a new decision.'); invalidate(); } }
+      catch (failure) { if (current) { say(failure.message + ' Read original request before making a new decision.'); invalidate(); if (!root.hidden) status.focus(); } }
       finally { busy = false; }
     });
-    review.append(history, start); review.hidden = false;
+    review.append(history, consequences, start); review.hidden = false;
   }
   form.addEventListener('input', function () { dirty = true; invalidate(); });
   form.addEventListener('submit', async function (event) {
-    event.preventDefault(); if (!current || busy || !ready) { if (current) say('Choose a message action or check current context first.'); return; }
+    event.preventDefault();
+    if (!mayOperate || stopPending || waitingDecision) return;
+    if (!current || busy || !ready) { if (current) say('Choose a message action or check current context first.'); return; }
     busy = true; var ticket = generation, written = message.value;
     var submitted = {context:expected,goal:ready.goal,action:ready.action,turn:ready.turn,source:ready.source,message:written,answer_only:answerOnly.checked,
       max_dollars:maxDollars.value.trim(),max_minutes:maxMinutes.value.trim()};
@@ -118,9 +128,18 @@
   });
   original.addEventListener('click', async function () { if (!pending || busy || !current) return; busy = true; try { outcome(await call('/original', {token:pending}, generation)); } catch (failure) { if (current) say(failure.message); } finally { busy = false; } });
   document.getElementById('chat-alternative-current').addEventListener('click', async function () { if (!ready || busy) return; try { await open(expected, ready.goal, ready.action, null, null, ready.turn); } catch (failure) { if (current) say(failure.message); } });
-  document.getElementById('chat-alternative-close').addEventListener('click', function () { root.hidden = true; });
+  document.getElementById('chat-alternative-close').addEventListener('click', function () {
+    root.hidden = true;
+    if (opener?.isConnected && !opener.disabled && !opener.closest('[hidden]')) opener.focus();
+    if (document.activeElement !== opener) {
+      var summary = opener?.closest('details')?.querySelector('summary');
+      if (summary && !summary.closest('[hidden]')) summary.focus();
+      if (document.activeElement !== summary) document.getElementById('current-request')?.focus();
+    }
+  });
   document.addEventListener('click', async function (event) {
     var button = event.target.closest('[data-chat-message-action]'); if (!button || button.disabled) return;
+    opener = button;
     try { await open(expected, Number(button.dataset.goal), button.dataset.chatMessageAction, null, null, button.dataset.turn ? Number(button.dataset.turn) : null); }
     catch (failure) { root.hidden = false; if (current) say(failure.message); }
   });
@@ -134,7 +153,20 @@
         root.hidden = false; say('Your edited message and protected original request were restored. Check current context before a new review; nothing was repeated.'); }});
   }
   window.addEventListener('lightwork:drafts-ready', drafts); drafts();
-  document.addEventListener('lightwork:task-projection', function (event) { document.querySelectorAll('[data-chat-message-action]').forEach(function (button) { if (button.dataset.permissionDisabled !== '1') button.disabled = !event.detail.terminal; }); });
+  function project() {
+    var available = current && mayOperate && terminal && !stopPending && !waitingDecision;
+    if (menu) menu.hidden = !available;
+    document.querySelectorAll('[data-chat-message-action]').forEach(function (button) { button.disabled = !available; });
+    document.getElementById('chat-alternative-review').disabled = !available || busy;
+  }
+  document.addEventListener('lightwork:task-projection', function (event) {
+    var stopKind = document.getElementById('status')?.dataset.stopKind;
+    terminal = event.detail.terminal && !['question_waiting', 'decision_waiting', 'approval_waiting'].includes(stopKind);
+    project();
+  });
+  document.addEventListener('lightwork:task-stop-pending', function (event) { stopPending = event.detail.pending; project(); });
+  document.addEventListener('lightwork:task-decisions', function (event) { waitingDecision = event.detail.waiting; project(); });
+  document.addEventListener('lightwork:task-authority', function (event) { mayOperate = event.detail.canOperate; project(); });
   document.addEventListener('lightwork:task-access-lost', clear);
   ['lightwork:workspace-changed','lightwork:account-context-changed'].forEach(function (name) { document.addEventListener(name, clear); window.addEventListener(name, clear); });
   async function verifyContext(event) {

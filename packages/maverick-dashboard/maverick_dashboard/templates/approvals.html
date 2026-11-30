@@ -1,29 +1,21 @@
 {% extends "base.html" %}
 {% block title %}Approvals · Lightwork{% endblock %}
 {% block content %}
-  {% from "_hero.html" import hero, state %}
-  {% call hero('Human in command', 'Approvals',
-               subtitle='Requests waiting for your decision',
-               lede='Risky actions an agent wants to take wait here. Nothing
-                     goes ahead until a person approves it, and every decision
-                     is recorded in the audit log.') %}
-    {% set open_count = (approvals | length) + (flow_approvals | length) + (decision_count | default(0)) %}
-    {% set private_count = private_count | default(0) %}
-    {# Never "All clear" while anything is waiting, even a request this person
-       can't open (it belongs to a colleague's private task). #}
-    <div id="approvals-current-state" data-flow-count="{{ flow_approvals | length }}" data-decision-count="{{ decision_count | default(0) }}" data-private-count="{{ private_count }}"
-         data-in-chat="{{ '1' if (private_cards | default([]) | selectattr('in_chat') | list) else '0' }}" data-coverage="{{ flow_approval_coverage }}">
+  <header class="working-page-header">
+    <h1 class="page-title">Approvals</h1>
+  </header>
+  {% set open_count = (approvals | length) + (flow_approvals | length) + (decision_count | default(0)) %}
+  {% set private_count = private_count | default(0) %}
+  <div id="approvals-current-state" data-flow-count="{{ flow_approvals | length }}" data-decision-count="{{ decision_count | default(0) }}" data-private-count="{{ private_count }}"
+       data-in-chat="{{ '1' if (private_cards | default([]) | selectattr('in_chat') | list) else '0' }}" data-coverage="{{ flow_approval_coverage }}"
+       class="approval-overview" role="status"{% if not open_count and not private_count and flow_approval_coverage == 'current' %} hidden{% endif %}>
     {% macro _t(source, count='') %}{{ ut(source, count=count) if ut is defined else source | replace('{count}', count) }}{% endmacro %}
-    {{ state('Current state',
-             ((_t('1 request waiting') if open_count == 1 else _t('{count} requests waiting', count=open_count))) if open_count
-               else ((_t("1 request is waiting that you can't open here") if private_count == 1 else _t("{count} requests are waiting that you can't open here", count=private_count)) if private_count
-               else _t('0 requests waiting')),
-             badge=_t('Action needed') if open_count or (private_cards | default([]) | selectattr('in_chat') | list) else (_t('Waiting') if private_count else (_t('Check needed') if flow_approval_coverage != 'current' else _t('All clear'))),
-             badge_class='warn' if open_count or private_count or flow_approval_coverage != 'current' else 'ok',
-             copy='Approve, reject, or send a request back with a note saying what should change.' if open_count or not private_count
-               else 'The person who asked can open and decide their own request.') }}
+    <span class="sr-only">Current state</span>
+    <div class="hero-statebox__row">
+      <strong>{% if open_count == 1 %}{{ _t('1 request waiting') }}{% elif open_count %}{{ _t('{count} requests waiting', count=open_count) }}{% elif private_count == 1 %}{{ _t("1 request is waiting that you can't open here") }}{% elif private_count %}{{ _t("{count} requests are waiting that you can't open here", count=private_count) }}{% else %}{{ _t('0 requests waiting') }}{% endif %}</strong>
+      <span class="badge {{ 'warn' if open_count or private_count or flow_approval_coverage != 'current' else 'ok' }}">{{ _t('Action needed') if open_count or (private_cards | default([]) | selectattr('in_chat') | list) else (_t('Waiting') if private_count else (_t('Check needed') if flow_approval_coverage != 'current' else _t('All clear'))) }}</span>
     </div>
-  {% endcall %}
+  </div>
   {# ?view=all (the Action Center's address in the job-named navigation):
      every kind of item waiting on you, in place of the approvals list. #}
   {% if approvals_view == 'all' %}
@@ -90,9 +82,7 @@
     <p role="status" data-decision-status></p>
   </section>
   <script src="{{ static_url('lightwork-decisions.js') if static_url is defined else '/static/lightwork-decisions.js' }}" defer></script>
-  <div class="panel">
-    {% include "_approvals_queue.html" %}
-  </div>
+  {% include "_approvals_queue.html" %}
   <script src="{{ static_url('lightwork-approvals-count.js') if static_url is defined else '/static/lightwork-approvals-count.js' }}" defer></script>
   <script nonce="{{ csp_script_nonce }}">
   (function () {

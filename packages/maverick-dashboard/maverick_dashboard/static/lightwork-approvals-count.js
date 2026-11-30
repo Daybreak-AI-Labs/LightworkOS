@@ -16,6 +16,7 @@
       + (parseInt(box.dataset.decisionCount, 10) || 0);
     var hidden = parseInt(box.dataset.privateCount, 10) || 0;
     var checked = box.dataset.coverage === 'current';
+    box.hidden = !open && !hidden && checked;
     var name = box.querySelector('.hero-statebox__row strong');
     if (name) {
       name.textContent = open ? (open === 1 ? tr('1 request waiting') : tr('{count} requests waiting', {count: open}))

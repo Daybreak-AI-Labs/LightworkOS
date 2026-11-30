@@ -1653,6 +1653,7 @@ def group_title(group: str) -> str:
 # then an exact heading, then an exact synonym first (see
 # static/lightwork-navfinder.js). Neither ever changes who can see a page.
 HEADINGS: dict[str, str] = {
+    "/chat": "What are you working on?",
     "/legal": "Your digital legal team",
     "/budget": "Your budget before work starts",
     "/companion": "Your companion",

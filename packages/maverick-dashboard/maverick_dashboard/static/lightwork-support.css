@@ -1,10 +1,13 @@
-#support-center{max-width:64rem;margin-inline:auto;padding:1rem 1rem 5rem}
-#support-center h1{font-size:clamp(2rem,5vw,3rem);font-weight:300;line-height:1.15}
+#support-center{max-width:64rem;min-width:0}
 #support-center p{max-width:72ch;overflow-wrap:anywhere}
-#support-center .support-scope{max-width:72ch;padding:1rem;border:1px solid var(--border);border-radius:.5rem;background:var(--surface-sunken)}
-#support-center .support-scope h2{margin-top:0;font-size:1.15rem}
+#support-center > section[id], #support-center .help-topic{scroll-margin-top:5rem}
+#support-center .support-sections{display:flex;flex-wrap:wrap;gap:0 var(--space-4);margin-block-end:var(--space-4);border-block-end:1px solid var(--border)}
+#support-center .support-sections a{display:inline-flex;align-items:center;min-height:44px;max-width:100%}
+#support-center .support-scope{max-width:72ch;margin-block:var(--space-3)}
 #support-center .support-scope li{margin-block:.4rem;overflow-wrap:anywhere}
+#support-center .help-topic + .help-topic{margin-block-start:var(--space-2)}
 #support-center .support-followups{display:flex;align-items:center;flex-wrap:wrap;gap:.45rem}
+#support-center textarea{width:100%;min-width:0}
 #support-preview{max-height:28rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:1rem;border:1px solid var(--border);border-radius:.5rem}
 #support-center button{min-height:2.75rem;max-width:100%;white-space:normal}
 @media(max-width:480px){#support-center .support-followups{max-width:calc(100% - 3.75rem);align-items:flex-start;flex-direction:column}#support-center .support-followups span{display:none}}

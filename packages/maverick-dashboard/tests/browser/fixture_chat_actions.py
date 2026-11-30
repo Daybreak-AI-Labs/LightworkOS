@@ -1,4 +1,5 @@
 """Synthetic local chat lifecycle data; no inference or customer work."""
+from fastapi import Form
 from maverick.paths import tenant_scope
 
 
@@ -46,10 +47,17 @@ def install(app, world, tenant, principal):
             world.set_goal_status(chat_goal_id, "done", result="## Finished answer\n\nDelivery is planned for Friday.")
         return {"synthetic": True, "provider_calls": 0}
 
+    @app.post("/__browser_fixture/chat/{chat_goal_id}/queue", include_in_schema=False)
+    async def fixture_chat_queue(chat_goal_id: int):
+        with tenant_scope(tenant=tenant):
+            world.set_goal_status(chat_goal_id, "pending", result="")
+        return {"synthetic": True, "provider_calls": 0}
+
     @app.post("/__browser_fixture/chat/{chat_goal_id}/restart", include_in_schema=False)
     async def fixture_chat_restart(chat_goal_id: int):
         with tenant_scope(tenant=tenant):
             world.set_goal_status(chat_goal_id, "running", result="")
+            world.append_event(chat_goal_id, "orchestrator", "plan", "Synthetic work has started.")
         return {"synthetic": True, "provider_calls": 0}
 
     @app.post("/__browser_fixture/chat/{chat_goal_id}/provider-fail", include_in_schema=False)
@@ -57,6 +65,30 @@ def install(app, world, tenant, principal):
         with tenant_scope(tenant=tenant):
             world.set_goal_status(chat_goal_id, "blocked", result="provider connection refused")
         return {"synthetic": True, "provider_calls": 0}
+
+    @app.post("/__browser_fixture/chat/{chat_goal_id}/question-pair", include_in_schema=False)
+    async def fixture_question_pair(chat_goal_id: int):
+        with tenant_scope(tenant=tenant):
+            first = world.ask("Which report period?", goal_id=chat_goal_id)
+            second = world.ask("Which source file?", goal_id=chat_goal_id)
+            world.set_goal_status(chat_goal_id, "blocked")
+        return {"first": first, "second": second}
+
+    @app.post("/__browser_fixture/chat/{chat_goal_id}/decision", include_in_schema=False)
+    async def fixture_chat_decision(chat_goal_id: int):
+        from maverick import decision_requests
+
+        with tenant_scope(tenant=tenant):
+            decision = decision_requests.request(
+                world, chat_goal_id, question="Deliver the finance workbook today?",
+                options=[{"label": "Today", "effect": "Deliver the workbook today."},
+                         {"label": "Tomorrow", "effect": "Hold the workbook until tomorrow."}],
+                recommended=1, reason="Today matches the task deadline.", area="test",
+                actor=principal,
+            )
+            world.set_goal_status(chat_goal_id, "blocked",
+                                  result=f"Waiting for a person to decide: {decision.question}")
+        return {"decision_id": decision.id}
 
     @app.post("/__browser_fixture/chat/{chat_goal_id}/activity", include_in_schema=False)
     async def fixture_chat_activity(chat_goal_id: int):
@@ -135,3 +167,20 @@ def install(app, world, tenant, principal):
         with tenant_scope(tenant=tenant):
             world.record_signoff(root_id, "rejected", decided_by=principal)
         return {"synthetic": True}
+
+    @app.post("/__browser_fixture/chat/{chat_goal_id}/accept-reply", include_in_schema=False)
+    async def fixture_accept_reply(chat_goal_id: int, message: str = Form(...), submission_key: str = Form(...)):
+        # Use real submission storage and the ordinary receipt endpoint, with
+        # a synthetic completion in place of provider execution.
+        from maverick_dashboard.attachment_submission import submit
+
+        with tenant_scope(tenant=tenant):
+            parent = world.get_goal(chat_goal_id)
+            root_id = parent.parent_id or parent.id
+            text = message.strip()
+            receipt = await submit(
+                world, [], token=submission_key, owner=principal, title=text.splitlines()[0], description=text,
+                parent_id=root_id, chat_root_id=root_id, chat_text=text,
+            )
+            world.set_goal_status(receipt["goal_id"], "done", result="Synthetic reply completed.")
+        return {"goal_id": receipt["goal_id"], "created": receipt["created"]}

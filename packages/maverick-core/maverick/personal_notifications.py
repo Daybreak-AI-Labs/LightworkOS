@@ -21,6 +21,8 @@ from .crypto_at_rest import seal, unseal
 from .file_lock import atomic_write_bytes, cross_process_lock, ensure_private_directory
 
 EVENTS = frozenset({"needs-decision", "blocked", "failed", "completed", "changed-result", "deadline"})
+_ACTIONABLE = frozenset({"needs-decision", "blocked", "deadline"})
+_HISTORY_SECONDS = 7 * 86400
 #: In-app alerts (the bell) are on unless an administrator turned them off
 #: (``[notifications] personal_alerts = false``). An explicit choice always
 #: stands. Email, Slack and Teams delivery stays off until configured
@@ -249,13 +251,20 @@ class PersonalInbox:
                 return (source["category"] in preferences["events"] and preferences["mode"] != "off"
                         and (preferences["watch_all_projects"] or not source.get("goal_id")
                              or source.get("project_id") in preferences["projects"]))
-            items = [dict(item) for item in stored["items"] if item["created_at"] > now - 7 * 86400
-                     and item["ref"] in current and current[item["ref"]]["version"] == item["version"]
-                     and subscribed(current[item["ref"]])]
+            items = []
+            for item in stored["items"]:
+                source = current.get(item["ref"])
+                if source is None or source["version"] != item["version"] or not subscribed(source):
+                    continue
+                if source["category"] in _ACTIONABLE or item["created_at"] > now - _HISTORY_SECONDS:
+                    items.append(dict(item))
+            retained = {item["ref"] for item in items}
             known = stored["known"]
             known_digests = stored.get("semantic_digests", {})
             for ref, source in current.items():
-                if known.get(ref) == source["version"]:
+                # Earlier inbox versions could discard an unresolved alert
+                # from history while keeping its version in the index.
+                if known.get(ref) == source["version"] and (source["category"] not in _ACTIONABLE or ref in retained):
                     continue
                 if not subscribed(source):
                     continue

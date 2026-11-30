@@ -2,16 +2,15 @@
 {% block title %}Access keys · Lightwork{% endblock %}
 {% block content %}
   {% from "_hero.html" import hero %}
-  {{ hero('Your account', 'Access keys',
-          subtitle='Keys for scripts and integrations',
-          lede='A key lets a program act as you without your password. Each key does only
-                what its chosen permissions allow and never more than your role, stops on its expiry
-                date, and can be replaced or revoked here at any time.') }}
+  {% set key_actions %}
+    <button type="button" class="btn btn--primary" id="ak-create" aria-controls="ak-new" aria-expanded="false" disabled>Create key</button>
+  {% endset %}
+  {{ hero('', 'Access keys', lede='Grant a script or integration limited access to Lightwork.', actions=key_actions, compact=true) }}
 
-  <div id="ak-status" class="panel" role="status" aria-live="polite">Loading your keys…</div>
+  <p id="ak-status" role="status" aria-live="polite">Loading your keys…</p>
 
   <section class="panel" id="ak-secret" hidden aria-labelledby="ak-secret-title">
-    <h2 id="ak-secret-title">Copy this key now. You won't see it again.</h2>
+    <h2 id="ak-secret-title" tabindex="-1">Copy this key now. You won't see it again.</h2>
     <p class="muted" id="ak-secret-note"></p>
     <p><code id="ak-secret-value" class="ak-secret"></code></p>
     <p>
@@ -20,78 +19,112 @@
     </p>
   </section>
 
-  <div class="section-head"><h2 id="ak-keys-title">Your keys</h2></div>
-  <div class="panel" id="ak-keys" aria-labelledby="ak-keys-title"></div>
-
-  <div class="section-head"><h2 id="ak-new-title">Create a key</h2></div>
-  <div class="panel">
+  <section class="panel" id="ak-new" aria-labelledby="ak-new-title" hidden>
+    <h2 id="ak-new-title">Create a key</h2>
     <form id="ak-form" aria-labelledby="ak-new-title">
-      <p>
+      <div class="ak-field">
         <label for="ak-label">Name</label>
-        <input id="ak-label" name="label" type="text" maxlength="80" required placeholder="What will use this key, for example the nightly report script" />
-      </p>
-      <fieldset id="ak-scopes">
+        <input class="input" id="ak-label" name="label" type="text" maxlength="80" required placeholder="Nightly report script">
+      </div>
+      <fieldset id="ak-scopes" class="ak-scopes">
         <legend>What the key may do</legend>
-        <p class="muted">Only the permissions your role allows are offered. A key can never do more than you can. Task keys cannot decide approvals in the shared queue or paused workflows; approval keys cannot run task actions. Full administrator access includes work and activity-record actions. No key can create, rotate or revoke access keys.</p>
-        <div id="ak-scope-boxes" role="group" aria-label="Permissions"></div>
+        <p class="muted" id="ak-permissions-help">Choose only the access the script needs. Keys can never do more than your role.</p>
+        <div class="ak-field">
+          <label for="ak-preset">Permission preset</label>
+          <select class="select" id="ak-preset" aria-describedby="ak-permissions-help"></select>
+        </div>
+        <details id="ak-custom-scopes">
+          <summary>Customize permissions</summary>
+          <p class="muted">Task permissions do not grant approval access. Approval permissions do not let a key run tasks. Keys cannot create, rotate or revoke keys.</p>
+          <div id="ak-scope-boxes" role="group" aria-label="Permissions"></div>
+        </details>
       </fieldset>
-      <p>
-        <label for="ak-days">Stops working after (days)</label>
-        <input id="ak-days" name="expires_in_days" type="number" min="1" step="1" />
-        <span class="muted" id="ak-days-help"></span>
-      </p>
-      <p>
-        <label for="ak-workspace">Where the key may work</label>
-        <select class="input" id="ak-workspace" name="workspace"><option value="">All workspaces this account can access</option></select>
-      </p>
-      <p id="ak-owner-row" hidden>
-        <label for="ak-owner">Create this key for</label>
-        <select id="ak-owner" name="owner"></select>
-      </p>
-      <p><button type="submit" class="btn btn--primary">Review new key</button>
-        <span class="muted" id="ak-form-msg" role="status" aria-live="polite"></span></p>
+      <div class="ak-fields">
+        <div class="ak-field">
+          <label for="ak-days">Expires in days</label>
+          <input class="input" id="ak-days" name="expires_in_days" type="number" min="1" step="1" aria-describedby="ak-days-help">
+          <span class="muted" id="ak-days-help"></span>
+        </div>
+        <div class="ak-field">
+          <label for="ak-workspace">Workspace access</label>
+          <select class="select" id="ak-workspace" name="workspace"><option value="">All accessible workspaces</option></select>
+        </div>
+      </div>
+      <div class="ak-field" id="ak-owner-row" hidden>
+        <label for="ak-owner">Key owner</label>
+        <select class="select" id="ak-owner" name="owner"></select>
+      </div>
+      <button type="submit" class="btn btn--primary">Review new key</button>
+      <span class="muted" id="ak-form-msg" role="status" aria-live="polite"></span>
     </form>
-  </div>
+  </section>
 
-  <section id="ak-admin" hidden aria-labelledby="ak-sa-title">
-    <div class="section-head"><h2 id="ak-sa-title">Service accounts</h2></div>
-    <div class="panel">
+  <section class="panel" aria-labelledby="ak-keys-title">
+    <h2 id="ak-keys-title" tabindex="-1">Your keys</h2>
+    <div id="ak-keys"></div>
+    <a id="ak-personal-link" href="/account/api-keys" hidden>Back to your keys</a>
+  </section>
+
+  <details class="ak-secondary" id="ak-requests">
+    <summary>Key reviews and original requests</summary>
+    <p id="akr-status" role="status" aria-live="polite">Loading your protected controls…</p>
+    <section id="akr-review"></section><section id="akr-result" aria-live="polite"></section>
+    <div class="ak-field">
+      <label for="akr-original">Original request</label>
+      <select class="select" id="akr-original"><option value="">Choose an original request</option></select>
+    </div>
+    <div class="ak-actions"><button class="btn" id="akr-read" type="button">Read original record</button><button class="btn btn--ghost" id="akr-refresh" type="button">Refresh keys and requests</button></div>
+  </details>
+
+  <details class="ak-secondary" id="ak-admin" hidden>
+    <summary>Administrator tools</summary>
+    <p><a href="/account/api-keys?all=1">View all keys on this installation</a></p>
+    <section aria-labelledby="ak-sa-title">
+      <h2 id="ak-sa-title">Service accounts</h2>
       <p class="muted">A service account is a named identity for a program. It holds keys and a role but
         cannot sign in. Disabling one stops all of its keys at once.</p>
       <div id="ak-sa-note" role="note"></div>
       <div id="ak-sa-list"></div>
       <form id="ak-sa-form" aria-label="Create a service account">
-        <p>
+        <div class="ak-field">
           <label for="ak-sa-name">Name</label>
-          <input id="ak-sa-name" name="name" type="text" maxlength="40" required pattern="[a-z][a-z0-9\-]{1,39}" placeholder="billing-sync" />
-        </p>
-        <p>
+          <input class="input" id="ak-sa-name" name="name" type="text" maxlength="40" required pattern="[a-z][a-z0-9\-]{1,39}" placeholder="billing-sync" />
+        </div>
+        <div class="ak-field">
           <label for="ak-sa-role">Role</label>
-          <select id="ak-sa-role" name="role"></select>
-        </p>
-        <p>
-          <label for="ak-sa-desc">What it is for</label>
-          <input id="ak-sa-desc" name="description" type="text" maxlength="200" />
-        </p>
-        <p><button type="submit" class="btn btn--primary">Create service account</button>
-          <span class="muted" id="ak-sa-msg" role="status" aria-live="polite"></span></p>
+          <select class="select" id="ak-sa-role" name="role"></select>
+        </div>
+        <div class="ak-field">
+          <label for="ak-sa-desc">Purpose</label>
+          <input class="input" id="ak-sa-desc" name="description" type="text" maxlength="200" />
+        </div>
+        <button type="submit" class="btn">Create service account</button>
+        <span class="muted" id="ak-sa-msg" role="status" aria-live="polite"></span>
       </form>
-    </div>
-  </section>
-
-  <details class="panel" id="ak-requests" style="overflow-wrap:anywhere">
-    <summary>Review and original key requests</summary>
-    <p id="akr-status" role="status" aria-live="polite">Loading your protected controls…</p>
-    <label for="akr-original">Original request</label>
-    <select class="input" id="akr-original" style="max-width:100%"><option value="">Choose an original request</option></select>
-    <div style="display:flex;gap:var(--space-2);flex-wrap:wrap;margin-block:var(--space-2)"><button class="btn" id="akr-read" type="button">Read original record</button><button class="btn btn--ghost" id="akr-refresh" type="button">Refresh current keys and requests</button></div>
-    <section id="akr-review"></section><section id="akr-result" aria-live="polite"></section>
+    </section>
   </details>
   <style>
     .ak-secret { display: inline-block; padding: var(--space-2) var(--space-3); word-break: break-all; user-select: all; }
-    #ak-scope-boxes label { display: block; margin: var(--space-1) 0; }
-    #ak-keys table td, #ak-sa-list table td { vertical-align: top; }
-    .ak-actions button { margin-right: var(--space-2); }
+    #ak-status:empty, #akr-review:empty, #akr-result:empty { display: none; }
+    #ak-status, #ak-requests, #ak-admin { overflow-wrap: anywhere; }
+    .ak-secondary { border-block-start: 1px solid var(--border); padding-block: var(--space-2); }
+    .ak-secondary > summary { display: list-item; align-content: center; min-height: 44px; }
+    .ak-field:not([hidden]) { display: grid; gap: var(--space-1); margin-block-end: var(--space-3); min-width: 0; }
+    .ak-field > .input, .ak-field > .select { width: 100%; min-width: 0; }
+    .ak-fields, .ak-key__details, .ak-review-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); gap: var(--space-3); }
+    .ak-scopes { border: 0; padding: 0; margin-block: var(--space-3); min-inline-size: 0; }
+    .ak-field label, .ak-scopes legend { font-weight: 600; }
+    .ak-scopes > p { margin-block: 0 var(--space-2); }
+    .ak-actions, .ak-key__heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+    .ak-key__heading { justify-content: space-between; }
+    .ak-scope { display: flex; align-items: flex-start; gap: var(--space-2); margin-block: var(--space-2); }
+    .ak-scope input { flex: none; margin-top: .35em; }
+    .ak-scope small { display: block; color: var(--muted); }
+    .ak-key-list { list-style: none; padding: 0; margin: 0; }
+    .ak-key { border-block-start: 1px solid var(--border); padding-block: var(--space-3); overflow-wrap: anywhere; }
+    .ak-key__details dt, .ak-review-fields dt { font-size: var(--text-sm); color: var(--muted); }
+    .ak-key__details dd, .ak-review-fields dd { margin: var(--space-1) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .ak-review-fields ul { margin: 0; padding-inline-start: var(--space-4); }
   </style>
   <script nonce="{{ csp_script_nonce }}">
   (function () {
@@ -119,48 +152,88 @@
       return window.mvTimeAbsolute ? window.mvTimeAbsolute(ts) : new Date(ts * 1000).toLocaleString();
     }
     function statusText(k) {
-      return {active: 'Working', expiring: 'Expires soon', rotating: 'Being replaced',
+      return {active: 'Active', expiring: 'Expires soon', rotating: 'Being replaced',
         replaced: 'Replaced', expired: 'Expired', revoked: 'Revoked'}[k.status] || k.status;
     }
     var state = null;
     var scopeLabels = {'tasks:read':'Read work','tasks:write':'Run work','approvals:decide':'Decide approvals','audit:read':'Read activity records','settings:write':'Change settings','admin':'Full administrator access'};
+    var scopePresets = [
+      {value: 'read', label: 'Read work', scopes: ['tasks:read']},
+      {value: 'run', label: 'Read and run work', scopes: ['tasks:read', 'tasks:write']},
+      {value: 'approve', label: 'Decide approvals', scopes: ['approvals:decide']}
+    ];
+
+    function openCreate(open, focus) {
+      open = Boolean(open && state && state.enabled);
+      $('ak-new').hidden = !open;
+      $('ak-create').setAttribute('aria-expanded', String(open));
+      if (open && focus) $('ak-label').focus();
+      return open;
+    }
+    $('ak-create').addEventListener('click', function () { openCreate($('ak-new').hidden, true); });
+
+    function permissionChoices() {
+      return Array.from($('ak-scope-boxes').querySelectorAll('input'));
+    }
+    function syncPreset() {
+      var checked = permissionChoices().filter(function (field) { return field.checked; }).map(function (field) { return field.value; });
+      var match = scopePresets.find(function (preset) {
+        return preset.scopes.length === checked.length && preset.scopes.every(function (scope) { return checked.includes(scope); });
+      });
+      $('ak-preset').value = match && Array.from($('ak-preset').options).some(function (option) { return option.value === match.value; }) ? match.value : 'custom';
+    }
+    $('ak-preset').addEventListener('change', function () {
+      if (this.value === 'custom') { $('ak-custom-scopes').open = true; return; }
+      var preset = scopePresets.find(function (item) { return item.value === $('ak-preset').value; });
+      if (!preset) return;
+      permissionChoices().forEach(function (field) {
+        if (field.name === 'scopes') field.checked = preset.scopes.includes(field.value);
+      });
+      syncPreset();
+    });
+    $('ak-scope-boxes').addEventListener('change', syncPreset);
 
     function showSecret(result) {
       $('ak-secret-value').textContent = result.secret; $('ak-copy').textContent = 'Copy key';
       $('ak-secret-note').textContent = result.notice + ' Key "' + result.key.label + '" (' + result.key.prefix + '…).';
       $('ak-secret').hidden = false;
-      $('ak-secret').scrollIntoView({behavior: 'smooth'});
+      $('ak-secret-title').focus();
     }
     $('ak-secret-done').addEventListener('click', function () {
       $('ak-secret-value').textContent = '';
+      $('ak-secret-note').textContent = '';
       $('ak-secret').hidden = true;
+      $('ak-keys-title').focus();
     });
     $('ak-copy').addEventListener('click', async function () {
       try { await navigator.clipboard.writeText($('ak-secret-value').textContent); $('ak-copy').textContent = 'Copied'; }
       catch (e) { $('ak-copy').textContent = 'Select and copy the key above'; }
     });
 
-    function keyTable(keys, showOwner) {
-      if (!keys.length) return el('p', 'muted', 'No keys yet. Create one above to let a script or app use Lightwork.');
-      var table = el('table');
-      var head = el('thead'); var tr = el('tr');
-      ['Name', 'Starts with'].concat(showOwner ? ['Owner'] : []).concat(['Permissions', 'Stops', 'Last used', 'State', 'Actions']).forEach(function (h) {
-        var th = el('th', null, h); th.setAttribute('scope', 'col'); tr.appendChild(th);
-      });
-      head.appendChild(tr); table.appendChild(head);
-      var body = el('tbody');
+    function keyList(keys, showOwner) {
+      if (!keys.length) return el('p', 'muted', 'No keys yet.');
+      var list = el('ul', 'ak-key-list');
       keys.forEach(function (k) {
-        var row = el('tr');
-        row.appendChild(el('td', null, k.label));
-        row.appendChild(el('td', null, k.prefix + '…'));
-        if (showOwner) row.appendChild(el('td', null, k.owner === state.you ? 'Your account' : k.service_account ? 'Service account' : 'Another signed-in account'));
-        row.appendChild(el('td', null, k.scopes.map(function (scope) { return scopeLabels[scope] || 'Unavailable permission'; }).join(', ') + (k.workspace ? ' · ' + ((state.workspaces || []).find(function (workspace) { return workspace.value === k.workspace; }) || {label:'Workspace no longer available'}).label : '')));
-        var stops = el('td', null, when(k.expires_at));
-        if (state.expiring_soon.indexOf(k.id) !== -1) { stops.appendChild(el('span', 'badge warn', 'soon')); }
-        row.appendChild(stops);
-        row.appendChild(el('td', null, k.last_used_at ? when(k.last_used_at) + (k.last_used_ip ? ' from ' + k.last_used_ip : '') : 'never'));
-        row.appendChild(el('td', null, statusText(k) + (k.status === 'rotating' ? ' until ' + when(k.grace_until) : '')));
-        var actions = el('td', 'ak-actions');
+        var row = el('li', 'ak-key');
+        var heading = el('div', 'ak-key__heading');
+        var style = {active: 'ok', expiring: 'warn', rotating: 'warn'};
+        heading.append(el('strong', null, k.label), el('span', 'badge ' + (style[k.status] || 'idle'), statusText(k)));
+        row.appendChild(heading);
+        var meta = el('dl', 'ak-key__details');
+        function add(label, value) {
+          var entry = el('div');
+          entry.append(el('dt', null, label), el('dd', null, value));
+          meta.appendChild(entry);
+        }
+        add('Key prefix', k.prefix + '…');
+        if (showOwner) add('Owner', k.owner === state.you ? 'Your account' : k.service_account ? 'Service account' : 'Another signed-in account');
+        add('Permissions', k.scopes.map(function (scope) { return scopeLabels[scope] || 'Unavailable permission'; }).join(', '));
+        add('Workspace', k.workspace ? ((state.workspaces || []).find(function (workspace) { return workspace.value === k.workspace; }) || {label:'Workspace no longer available'}).label : 'All accessible workspaces');
+        add('Expires', when(k.expires_at));
+        if (k.status === 'rotating') add('Replacement grace ends', when(k.grace_until));
+        add('Last used', k.last_used_at ? when(k.last_used_at) + (k.last_used_ip ? ' from ' + k.last_used_ip : '') : 'Never');
+        row.appendChild(meta);
+        var actions = el('div', 'ak-actions');
         if (state.enabled && ['active', 'expiring'].indexOf(k.status) !== -1) {
           var rotate = el('button', 'btn btn--ghost', 'Rotate'); rotate.type = 'button';
           rotate.setAttribute('aria-label', 'Rotate key ' + k.label);
@@ -175,11 +248,10 @@
           });
           actions.appendChild(revoke);
         }
-        row.appendChild(actions);
-        body.appendChild(row);
+        if (actions.childElementCount) row.appendChild(actions);
+        list.appendChild(row);
       });
-      table.appendChild(body);
-      return table;
+      return list;
     }
 
     async function act(key, what) {
@@ -189,34 +261,36 @@
     function render() {
       var status = $('ak-status');
       status.textContent = '';
-      var mine = state.keys.filter(function (k) { return k.owner === state.you; });
       var soon = state.expiring_soon.length;
-      if (soon) {
-        status.appendChild(el('strong', null, soon === 1 ? 'One key stops working within ' + state.defaults.warning_days + ' days. ' : soon + ' keys stop working within ' + state.defaults.warning_days + ' days. '));
-        status.appendChild(document.createTextNode('Rotate them before then so nothing breaks.'));
-      } else {
-        status.textContent = state.showing_everyone ? 'Showing every key on this installation.' : (mine.length ? 'You have ' + mine.length + (mine.length === 1 ? ' key.' : ' keys.') : 'You have no keys yet. Create one above when a script or app needs access.');
-      }
+      if (soon) status.appendChild(el('strong', null, soon === 1 ? 'One key expires soon. Rotate it before then.' : soon + ' keys expire soon. Rotate them before then.'));
+      if (!state.enabled) status.appendChild(el('span', null, (soon ? ' ' : '') + 'New keys are turned off. You can still review existing keys.'));
+      $('ak-create').disabled = !state.enabled;
+      if (!state.enabled) openCreate(false);
       var keysPanel = $('ak-keys');
-      keysPanel.textContent = '';
-      $('ak-keys-title').textContent = state.showing_everyone ? 'Every key' : 'Your keys';
-      keysPanel.appendChild(keyTable(state.keys, state.showing_everyone));
-      if (state.admin && !state.showing_everyone) {
-        var all = el('p'); var link = el('a', null, 'Show every key on this installation'); link.href = '/account/api-keys?all=1';
-        all.appendChild(link); keysPanel.appendChild(all);
-      }
+      $('ak-keys-title').textContent = state.showing_everyone ? 'All keys on this installation' : 'Your keys';
+      $('ak-personal-link').hidden = !state.showing_everyone;
+      keysPanel.replaceChildren(keyList(state.keys, state.showing_everyone));
       var boxes = $('ak-scope-boxes'); boxes.textContent = '';
+      var presets = $('ak-preset'); presets.replaceChildren();
+      scopePresets.forEach(function (preset) {
+        if (preset.scopes.every(function (scope) { return state.scopes_available.includes(scope); })) {
+          var option = el('option', null, preset.label); option.value = preset.value; presets.appendChild(option);
+        }
+      });
+      var custom = el('option', null, 'Custom permissions'); custom.value = 'custom'; presets.appendChild(custom);
       state.scopes.forEach(function (s) {
         if (state.scopes_available.indexOf(s.scope) === -1) return;
-        var label = el('label'); var box = el('input'); box.type = 'checkbox'; box.name = 'scopes'; box.value = s.scope;
+        var label = el('label', 'ak-scope'); var box = el('input'); box.type = 'checkbox'; box.name = 'scopes'; box.value = s.scope;
+        var copy = el('span');
         if (s.scope === 'tasks:read') box.checked = true;
-        label.appendChild(box); label.appendChild(document.createTextNode(' ' + (scopeLabels[s.scope] || 'Unavailable permission') + ' — ' + s.help));
+        copy.append(el('strong', null, scopeLabels[s.scope] || 'Unavailable permission'), el('small', null, s.help));
+        label.append(box, copy);
         boxes.appendChild(label);
       });
-      var workspaces = $('ak-workspace'); workspaces.replaceChildren(); var any = el('option', null, 'All workspaces this account can access'); any.value = ''; workspaces.append(any); (state.workspaces || []).forEach(function (workspace) { var option = el('option', null, workspace.label); option.value = workspace.value; workspaces.append(option); });
+      var workspaces = $('ak-workspace'); workspaces.replaceChildren(); var any = el('option', null, 'All accessible workspaces'); any.value = ''; workspaces.append(any); (state.workspaces || []).forEach(function (workspace) { var option = el('option', null, workspace.label); option.value = workspace.value; workspaces.append(option); });
       $('ak-days').value = state.defaults.default_days; $('ak-days').max = state.defaults.max_days;
       $('ak-days-help').textContent = 'At most ' + state.defaults.max_days + ' days on this installation.';
-      if (!state.admin) { $('ak-admin').hidden = true; $('ak-sa-list').replaceChildren(); $('ak-owner').replaceChildren(); $('ak-owner-row').hidden = true; }
+      if (!state.admin) { $('ak-admin').hidden = true; $('ak-sa-list').replaceChildren(); $('ak-sa-role').replaceChildren(); $('ak-sa-note').replaceChildren(); $('ak-owner').replaceChildren(); $('ak-owner-row').hidden = true; }
       if (state.admin) {
         $('ak-admin').hidden = false;
         var owner = $('ak-owner'); owner.textContent = '';
@@ -233,12 +307,12 @@
           note.appendChild(el('p', 'muted', 'The shared server access token is set. It never expires, has no scopes and is not tied to a person; its use is recorded as break-glass access. Prefer service accounts for programs.'));
         }
         var list = $('ak-sa-list'); list.textContent = '';
-        if (!(state.service_accounts || []).length) list.appendChild(el('p', 'muted', 'No service accounts yet. Add one above for an app that acts on its own.'));
+        if (!(state.service_accounts || []).length) list.appendChild(el('p', 'muted', 'No service accounts yet.'));
         (state.service_accounts || []).forEach(function (a) {
           var h = el('h3', null, a.slug + (a.disabled_at ? ' (disabled)' : ''));
           list.appendChild(h);
           if (a.description) list.appendChild(el('p', 'muted', a.description));
-          list.appendChild(keyTable(a.keys, false));
+          list.appendChild(keyList(a.keys, false));
           if (!a.disabled_at) {
             var b = el('button', 'btn btn--ghost', 'Disable ' + a.slug); b.type = 'button';
             b.addEventListener('click', async function () {
@@ -270,16 +344,21 @@
           });
           document.querySelectorAll('#ak-scope-boxes input').forEach(function (field) { field.checked = scopes.includes(field.value); });
           scopes.forEach(function (scope) { if (Array.from(document.querySelectorAll('#ak-scope-boxes input')).some(function (field) { return field.value === scope; })) return;
-            var label = el('label'), field = el('input'); field.type = 'checkbox'; field.value = scope; field.checked = true; field.addEventListener('change', function () { if (!field.checked) field.disabled = true; });
+            var label = el('label', 'ak-scope'), field = el('input'); field.type = 'checkbox'; field.value = scope; field.checked = true; field.addEventListener('change', function () { if (!field.checked) field.disabled = true; });
             label.append(field, document.createTextNode(' Previous permission unavailable — remove before reviewing')); $('ak-scope-boxes').append(label);
+            $('ak-custom-scopes').open = true;
           });
         }
+        syncPreset();
+        if ($('ak-preset').value === 'custom') $('ak-custom-scopes').open = true;
         $('ak-form').querySelectorAll('button').forEach(function (button) { button.disabled = !next.enabled; });
       },
+      openCreate: openCreate,
       showSecret: showSecret,
       clearSecret: function () { $('ak-secret-value').textContent = ''; $('ak-secret-note').textContent = ''; $('ak-secret').hidden = true; },
       clear: function () {
         this.clearSecret(); state = null; $('ak-status').textContent = 'Your account or access changed. Reload Access keys before continuing.'; $('ak-keys').replaceChildren(); $('ak-sa-list').replaceChildren(); $('ak-scope-boxes').replaceChildren(); $('ak-admin').hidden = true;
+        $('ak-create').disabled = true; $('ak-personal-link').hidden = true; openCreate(false);
         ['ak-owner','ak-workspace','ak-sa-role','ak-sa-note'].forEach(function (id) { $(id).replaceChildren(); });
         ['ak-form','ak-sa-form'].forEach(function (id) { $(id).querySelectorAll('input,select').forEach(function (field) { field.value = ''; field.checked = false; }); $(id).hidden = true; });
       }

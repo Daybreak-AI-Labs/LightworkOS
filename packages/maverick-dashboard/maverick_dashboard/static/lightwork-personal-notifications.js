@@ -9,14 +9,27 @@
   const refresh = document.getElementById('personal-notification-refresh');
   const taskSelect = document.getElementById('notification-mute-task');
   const muteStatus = document.getElementById('personal-notification-mute-status');
+  const preferencesPanel = document.getElementById('notification-preferences-panel');
+  const jumpAttention = document.getElementById('notification-jump-attention');
+  const jumpRecent = document.getElementById('notification-jump-recent');
+  const unread = document.getElementById('notification-unread-summary');
   let snapshot = null, editSnapshot = null, dirty = false, busy = false, mutes = {}, agentMutes = {}, timer = null, controller = null;
   const scalar = ['mode','timezone','digest_time','quiet_start','quiet_end'];
   const checks = ['quiet_enabled','critical_exceptions','watch_all_projects','mentions'];
+  const attention = new Set(['needs-decision', 'deadline', 'blocked', 'failed']);
+  const badgeStyles = new Map([
+    ['needs-decision', 'awaiting'], ['deadline', 'warning'], ['blocked', 'blocked'],
+    ['failed', 'failed'], ['completed', 'completed'],
+  ]);
   function clearPrivate() {
     document.dispatchEvent(new CustomEvent('lightwork:personal-notifications-cleared'));
     items.replaceChildren(); form.reset(); form.hidden = true;
     ['notification-project-watches','notification-mutes','personal-external-links','personal-delivery-receipts'].forEach(function (id) { document.getElementById(id).replaceChildren(); });
     taskSelect.replaceChildren(); snapshot = null; editSnapshot = null; mutes = {}; agentMutes = {}; dirty = false;
+    if (preferencesPanel) preferencesPanel.open = false;
+    if (jumpAttention) jumpAttention.hidden = true;
+    if (jumpRecent) jumpRecent.hidden = true;
+    if (unread) unread.textContent = '';
     if (muteStatus) muteStatus.replaceChildren();
     document.getElementById('personal-background-status').textContent = '';
     document.getElementById('personal-external-status').textContent = '';
@@ -53,15 +66,18 @@
   }
   function muteButton(item, scope, text) {
     const button = document.createElement('button'); button.type = 'button'; button.className = 'btn btn--ghost';
-    button.textContent = text; button.dataset.alertId = item.id + '-mute-' + scope;
+    button.textContent = text; button.setAttribute('aria-label', text + ': ' + item.title);
+    button.dataset.alertId = item.id + '-mute-' + scope;
     button.addEventListener('click', function () { request('/api/v1/notifications/personal/mute', {context:snapshot.context, item_id:item.id, scope:scope}); });
     return button;
   }
   // A task waiting on your answer can be stopped from its alert in one action.
   function stopButton(item) {
-    const button = document.createElement('button'); button.type = 'button'; button.className = 'btn btn--danger';
-    button.textContent = 'Stop task'; button.dataset.alertId = item.id + '-stop';
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'btn btn--danger btn--ghost';
+    button.textContent = 'Stop task'; button.setAttribute('aria-label', 'Stop task: ' + item.title);
+    button.dataset.alertId = item.id + '-stop';
     button.addEventListener('click', async function () {
+      if (busy) return;
       button.disabled = true;
       try {
         const response = await fetch('/api/v1/goals/' + Number(item.goal_id) + '/cancel', {method:'POST', credentials:'same-origin'});
@@ -88,6 +104,125 @@
     });
     muteStatus.append(text, undo); undo.focus({preventScroll:true});
   }
+  function alertRow(item) {
+    const row = document.createElement('article');
+    row.className = 'personal-alert';
+    const content = document.createElement('div');
+    const heading = document.createElement('h3');
+    const link = document.createElement('a');
+    link.href = item.href;
+    const title = document.createElement('bdi');
+    title.textContent = item.title;
+    link.append(title);
+    link.dataset.alertId = item.id + '-link';
+    heading.append(link);
+
+    const overview = document.createElement('p');
+    overview.className = 'personal-alert__status';
+    const label = document.createElement('span');
+    label.className = 'badge ' + (badgeStyles.get(item.category) || 'idle');
+    label.textContent = item.label;
+    overview.append(label);
+    if (!item.seen_at) {
+      const dot = document.createElement('span');
+      dot.className = 'personal-alert__unread-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      const seenState = document.createElement('span');
+      seenState.className = 'sr-only';
+      seenState.textContent = 'Unread';
+      overview.append(dot, seenState);
+    }
+    const at = item.occurred_at ?? item.created_at;
+    const timestamp = new Date(at * 1000);
+    if (typeof at === 'number' && Number.isFinite(timestamp.getTime())) {
+      const time = document.createElement('time');
+      time.dateTime = timestamp.toISOString();
+      time.title = when(at);
+      time.textContent = window.mvTimeRelative ? window.mvTimeRelative(at) : time.title;
+      overview.append(time);
+    }
+    const next = document.createElement('p');
+    next.className = 'personal-alert__next';
+    next.textContent = item.action + '. ' + dueText(item) + '.';
+    const why = document.createElement('p');
+    why.className = 'personal-alert__why';
+    why.textContent = item.reason;
+    content.append(heading, overview);
+    const urgent = attention.has(item.category) || typeof item.due_at === 'number';
+    if (urgent) content.append(next);
+    row.append(content);
+    const menu = document.createElement('details');
+    menu.className = 'personal-alert__menu';
+    menu.dataset.alertMenu = item.id;
+    const summary = document.createElement('summary');
+    summary.textContent = 'Options';
+    summary.setAttribute('aria-label', 'Options for ' + item.title);
+    summary.dataset.alertId = item.id + '-options';
+    const actions = document.createElement('div');
+    actions.className = 'personal-alert__actions';
+    if (!urgent) actions.append(next);
+    actions.append(why);
+    if (!item.seen_at) {
+      const seen = document.createElement('button');
+      seen.type = 'button';
+      seen.className = 'btn btn--ghost';
+      seen.textContent = 'Mark seen';
+      seen.setAttribute('aria-label', 'Mark seen: ' + item.title);
+      seen.dataset.alertId = item.id;
+      seen.addEventListener('click', function () {
+        request('/api/v1/notifications/personal/seen', {context: snapshot.context, item_id: item.id});
+      });
+      actions.append(seen);
+    }
+    if (item.goal_id && item.category === 'needs-decision' && item.can_stop !== false) actions.append(stopButton(item));
+    if (item.goal_id) actions.append(muteButton(item, 'task', 'Mute this task'));
+    if (item.agent) actions.append(muteButton(item, 'agent', 'Mute alerts from this agent'));
+    menu.append(summary, actions);
+    row.append(menu);
+    return row;
+  }
+  function renderAlerts(alerts) {
+    const restoreId = document.activeElement?.dataset?.alertId;
+    const opened = new Set(Array.from(items.querySelectorAll('[data-alert-menu][open]'), menu => menu.dataset.alertMenu));
+    const waiting = alerts.filter(item => attention.has(item.category));
+    const recent = alerts.filter(item => !attention.has(item.category));
+    const unseen = alerts.filter(item => !item.seen_at).length;
+    if (jumpAttention) jumpAttention.hidden = !waiting.length;
+    if (jumpRecent) jumpRecent.hidden = !recent.length;
+    if (unread) unread.textContent = unseen ? unseen + ' unread' : '';
+    items.replaceChildren();
+    if (!alerts.length) {
+      const empty = document.createElement('p');
+      empty.textContent = 'No notifications yet.';
+      items.append(empty);
+      return;
+    }
+    const groups = [
+      ['notifications-attention', 'Needs attention', waiting],
+      ['notifications-recent', 'Recent activity', recent],
+    ];
+    groups.forEach(function ([id, title, rows]) {
+      if (!rows.length) return;
+      const group = document.createElement('section');
+      group.className = 'notification-inbox__group';
+      const heading = document.createElement('h2');
+      heading.id = id;
+      heading.tabIndex = -1;
+      heading.dataset.alertId = id;
+      heading.textContent = title;
+      group.append(heading, ...rows.map(alertRow));
+      items.append(group);
+    });
+    items.querySelectorAll('[data-alert-menu]').forEach(function (menu) {
+      if (opened.has(menu.dataset.alertMenu)) menu.open = true;
+    });
+    if (restoreId) {
+      const target = Array.from(items.querySelectorAll('[data-alert-id]')).find(function (element) {
+        return element.dataset.alertId === restoreId || element.dataset.alertId === restoreId + '-link';
+      });
+      if (target) target.focus({preventScroll: true});
+    }
+  }
   function render(state, reset) {
     if (snapshot && snapshot.context !== state.context) {
       clearPrivate();
@@ -95,6 +230,7 @@
     }
     snapshot = state;
     document.dispatchEvent(new CustomEvent('lightwork:personal-notifications-state', {detail: state}));
+    const openPreferences = form.hidden && location.hash === '#notification-preferences';
     form.hidden = false;
     const delivery = state.private_delivery || {note:'Private delivery is unavailable. Refresh the page and try again.', channels:[]};
     document.getElementById('personal-external-status').textContent = delivery.note + ' Service acceptance does not mean a message was seen.';
@@ -118,31 +254,7 @@
       ? 'Background observation is enabled while the dashboard runs. ' + (observed ? 'Last completed observation: ' + (window.mvTimeAbsolute ? window.mvTimeAbsolute(observed) : new Date(observed * 1000).toLocaleString()) + '.' : 'No completed background observation yet.')
       : 'Background observation is disabled. This inbox observes changes while its page is open and catches up when you return.';
     status.textContent = state.delivery_note + (state.partial ? ' Some sources could not be checked completely. Refresh your inbox.' : '') + ' Last checked ' + (window.mvTimeAbsolute ? window.mvTimeAbsolute(state.checked_at) : new Date(state.checked_at * 1000).toLocaleTimeString());
-    const active = document.activeElement;
-    const restoreId = active && active.dataset ? active.dataset.alertId : null;
-    items.replaceChildren();
-    if (!state.items.length) { const empty = document.createElement('p'); empty.textContent = 'No current personal alerts. Alerts appear here when a task you started needs you or finishes; decisions stay in Action Center.'; items.append(empty); }
-    state.items.forEach(function (item) {
-      const row = document.createElement('article');
-      const heading = document.createElement('h3'); const link = document.createElement('a');
-      link.href = item.href; link.textContent = item.title; link.dataset.alertId = item.id + '-link'; heading.append(link);
-      const why = document.createElement('p'); why.className = 'personal-alert__why';
-      const reason = document.createElement('span'); reason.className = 'badge'; reason.textContent = item.reason;
-      why.append(reason, document.createTextNode(' ' + item.label));
-      const next = document.createElement('p'); next.className = 'personal-alert__next';
-      next.textContent = item.action + '. ' + dueText(item) + '.';
-      const detail = document.createElement('p'); detail.className = 'muted'; detail.textContent = item.seen_at ? 'Marked seen' : 'Available in your inbox; not marked seen';
-      row.append(heading, why, next, detail);
-      if (!item.seen_at) {
-        const seen = document.createElement('button'); seen.className = 'btn btn--ghost'; seen.textContent = 'Mark seen'; seen.dataset.alertId = item.id;
-        seen.addEventListener('click', function () { request('/api/v1/notifications/personal/seen', {context:snapshot.context, item_id:item.id}); }); row.append(seen);
-      }
-      if (item.goal_id && item.category === 'needs-decision') row.append(stopButton(item));
-      if (item.goal_id) row.append(muteButton(item, 'task', 'Mute this task'));
-      if (item.agent) row.append(muteButton(item, 'agent', 'Mute alerts from this agent'));
-      items.append(row);
-    });
-    if (restoreId) { const target = Array.from(items.querySelectorAll('[data-alert-id]')).find(function (element) { return element.dataset.alertId === restoreId || element.dataset.alertId === restoreId + '-link'; }); if (target) target.focus({preventScroll:true}); }
+    renderAlerts(state.items);
     if (!dirty || reset) {
       dirty = false; editSnapshot = state;
       scalar.forEach(function (name) { form.elements[name].value = state.preferences[name]; });
@@ -155,10 +267,25 @@
       mutes = Object.assign({}, state.preferences.muted_tasks); agentMutes = Object.assign({}, state.preferences.muted_agents || {}); renderMutes();
     }
     document.getElementById('personal-critical-policy').textContent = state.critical_allowed ? 'Organization policy permits this exception if you select it.' : 'Organization policy currently prevents personal alerts from bypassing quiet hours or digests.';
+    if (openPreferences) focusPreferences();
+  }
+  function focusPreferences() {
+    if (form.hidden) return;
+    if (preferencesPanel) preferencesPanel.open = true;
+    form.focus();
+  }
+  function setInboxBusy(value) {
+    busy = value;
+    refresh.disabled = value;
+    form.querySelector('[type="submit"]').disabled = value;
+    items.querySelectorAll('button').forEach(function (button) {
+      if (value) button.setAttribute('aria-disabled', 'true');
+      else button.removeAttribute('aria-disabled');
+    });
   }
   async function request(url, body, reset) {
     if (busy) return;
-    busy = true; refresh.disabled = true; form.querySelector('[type="submit"]').disabled = true;
+    setInboxBusy(true);
     controller = new AbortController(); error.hidden = true;
     if (reset === true) saveStatus.textContent = 'Saving…';
     const timeout = setTimeout(function () { if (controller) controller.abort(); }, 20000);
@@ -176,7 +303,7 @@
       // Never leave an earlier "saved" beside the button after a failed save.
       if (reset === true) saveStatus.textContent = form.hidden ? 'Your preferences were not saved.' : 'Your preferences were not saved. Your changes are still here; try again.';
       if (failure.name !== 'AbortError' || !document.hidden) { error.textContent = failure.name === 'AbortError' ? 'The inbox request was interrupted. Refresh to check the latest state before saving again.' : failure.message; error.hidden = false; } }
-    finally { clearTimeout(timeout); busy = false; controller = null; refresh.disabled = false; form.querySelector('[type="submit"]').disabled = false; }
+    finally { clearTimeout(timeout); controller = null; setInboxBusy(false); }
   }
   form.addEventListener('input', function () { dirty = true; });
   form.addEventListener('change', function () { dirty = true; });
@@ -194,6 +321,13 @@
     if (!taskSelect.value || !snapshot) return; mutes[taskSelect.value] = Date.now() / 1000 + Number(document.getElementById('notification-mute-duration').value); dirty = true; renderMutes();
   });
   refresh.addEventListener('click', function () { request('/api/v1/notifications/personal'); });
+  document.querySelector('.notification-inbox__menu a[href="#notification-preferences"]')?.addEventListener('click', function (event) {
+    event.currentTarget.closest('details').open = false;
+    focusPreferences();
+  });
+  window.addEventListener('hashchange', function () {
+    if (location.hash === '#notification-preferences') focusPreferences();
+  });
   document.getElementById('notification-reload-preferences').addEventListener('click', async function () {
     if (busy) return;
     if (dirty && (!window.mvConfirm || !await window.mvConfirm('Discard this notification preference draft and reload the saved values?', {okText:'Discard draft and reload'}))) return;
@@ -202,6 +336,6 @@
   function schedule() { clearInterval(timer); if (!document.hidden) { request('/api/v1/notifications/personal'); timer = setInterval(function () { request('/api/v1/notifications/personal'); }, 30000); } else if (controller) controller.abort(); }
   document.addEventListener('visibilitychange', schedule);
   window.addEventListener('pagehide', function () { clearInterval(timer); if (controller) controller.abort(); });
-  if (location.hash === '#notification-preferences') form.focus();
+  window.addEventListener('pageshow', function (event) { if (event.persisted) schedule(); });
   schedule();
 })();

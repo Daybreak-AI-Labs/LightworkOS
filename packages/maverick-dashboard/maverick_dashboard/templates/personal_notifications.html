@@ -1,5 +1,40 @@
 {% extends "base.html" %}
 {% block title %}Your notifications - Lightwork{% endblock %}
+{% block head_extra %}
+<style nonce="{{ csp_style_nonce }}">
+  .notification-inbox__toolbar, .notification-inbox__section-links, .personal-alert__status {
+    display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
+  }
+  .notification-inbox__toolbar { justify-content: space-between; margin-block-end: var(--space-2); }
+  .notification-inbox__section-links a:not([hidden]), .notification-inbox__menu a { display: inline-flex; align-items: center; min-height: 44px; }
+  .notification-inbox__section-links a { padding-inline: var(--space-1); }
+  .notification-inbox__menu, .personal-alert__menu { position: relative; }
+  .notification-inbox__menu > summary, .personal-alert__menu > summary {
+    cursor: pointer; min-height: 44px; align-content: center; font-size: var(--text-sm);
+  }
+  .notification-inbox__menu > div, .personal-alert__actions { position: absolute; z-index: 2; inset-inline-end: 0;
+    display: grid; gap: var(--space-1); width: min(18rem, 76vw);
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md); padding: var(--space-2); }
+  .notification-inbox__menu :is(a, button), .personal-alert__actions button { justify-content: start; white-space: normal; text-align: start; }
+  .notification-inbox__group + .notification-inbox__group { margin-top: var(--space-5); }
+  .notification-inbox__group h2 { margin: 0; font: inherit; font-size: var(--text-lg);
+    font-weight: var(--font-semibold); scroll-margin-block-start: var(--space-4); }
+  .personal-alert { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start;
+    gap: var(--space-2); padding: var(--space-2) 0; border-block-end: 1px solid var(--border); }
+  .personal-alert h3 { margin: 0; font: inherit; font-weight: var(--font-semibold); overflow-wrap: anywhere; }
+  .personal-alert h3 a { display: inline-flex; min-height: 44px; align-items: center; }
+  .personal-alert p { margin: var(--space-1) 0; }
+  .personal-alert__status, .personal-alert__why, .personal-alert__next { font-size: var(--text-sm); }
+  .personal-alert__status time, .personal-alert__why, .personal-alert__next, .notification-inbox__unread { color: var(--muted); }
+  .personal-alert__unread-dot { inline-size: .55rem; block-size: .55rem; border: 1px solid currentColor;
+    border-radius: 50%; background: currentColor; color: var(--brand-hi); }
+  .personal-alert__actions button[aria-disabled="true"] { opacity: .55; cursor: wait; }
+  #personal-notification-status { margin-block: var(--space-3); }
+  #notification-preferences-panel { margin-block-start: var(--space-5); }
+  #notification-preferences-panel > summary { cursor: pointer; min-height: 44px; align-content: center; }
+</style>
+{% endblock %}
 {% block content %}
 {% from "_hero.html" import hero %}
 {% if personal_alerts_unavailable %}
@@ -11,24 +46,36 @@
   <p role="status">{{ personal_alerts_unavailable }}</p>
 </section>
 {% else %}
-{{ hero('Your account', 'Your notifications',
-        lede='Personal alerts for your own tasks and decisions assigned to you. Choose a verified private conversation or register your own private topic below for alerts outside Lightwork. Shared organization alerts stay separate.',
-        compact=true) }}
-<section class="panel">
-  <p class="muted">The inbox includes current unresolved work and recent activity from the last seven days. If something changed and was settled before Lightwork checked, you see only where it stands now. Progress updates on running work do not create alerts.</p>
-  <p><a href="/preferences">Your preferences</a> · <a href="/action-center">Action Center</a></p>
-  <p id="personal-notification-status" role="status" aria-live="polite">Loading your inbox.</p>
+{% set inbox_actions %}<a class="btn btn--ghost" href="/chat">Back to Chat</a>{% endset %}
+{{ hero('', 'Your notifications', actions=inbox_actions, compact=true) }}
+<section class="notification-inbox" aria-label="Notification inbox">
+  <div class="notification-inbox__toolbar">
+    <nav class="notification-inbox__section-links" aria-label="Jump to notifications">
+      <a href="#notifications-attention" id="notification-jump-attention" hidden>Needs attention</a>
+      <a href="#notifications-recent" id="notification-jump-recent" hidden>Recent activity</a>
+      <span class="notification-inbox__unread" id="notification-unread-summary"></span>
+    </nav>
+    <details class="notification-inbox__menu">
+      <summary>Inbox options</summary>
+      <div>
+        <button class="btn btn--ghost" id="personal-notification-refresh" type="button" aria-label="Refresh inbox">Refresh inbox</button>
+        <a href="#notification-preferences">Notification preferences</a>
+        {% if show_action_center and can_open_page('/action-center') %}<a href="/action-center">Action Center</a>{% endif %}
+      </div>
+    </details>
+  </div>
   <p id="personal-notification-error" role="alert" hidden></p>
-  <button class="btn btn--ghost" id="personal-notification-refresh" type="button">Refresh inbox</button>
-  <p class="muted" id="personal-background-status">This inbox refreshes while visible and catches up when you return. Checking whether background observation is enabled.</p>
-  <p class="muted" id="personal-external-status">Checking verified private delivery options.</p>
-  <div id="personal-delivery-receipts"></div>
-  <p class="muted">Each alert says why you get it, what it needs and by when. Mute a task, or every alert from one agent, from the alert itself; undo it there or below in your preferences.</p>
   <p id="personal-notification-mute-status" role="status" aria-live="polite"></p>
   <div id="personal-notification-items"></div>
+  <p class="muted" id="personal-notification-status" role="status" aria-live="polite">Loading your inbox.</p>
 </section>
+<details id="notification-preferences-panel">
+<summary>Notification preferences</summary>
 <form class="panel" id="notification-preferences" tabindex="-1" hidden>
   <h2>Personal notification preferences</h2>
+  <p class="muted">The inbox shows current unresolved work and up to seven days of activity. If a task is settled before Lightwork checks it, you see only where it stands now.</p>
+  <p class="muted" id="personal-background-status"></p>
+  <p><a href="/preferences">All your preferences</a></p>
   <label>Delivery <select class="select" name="mode"><option value="immediate">As changes are observed</option><option value="digest">Daily digest</option><option value="off">Off</option></select></label>
   <label>Time zone <input class="input" name="timezone" list="notification-timezones" maxlength="100" required></label>
   <datalist id="notification-timezones"><option value="UTC"></option><option value="America/New_York"></option><option value="America/Los_Angeles"></option><option value="Europe/London"></option><option value="Asia/Tokyo"></option></datalist>
@@ -46,8 +93,10 @@
     <label><input type="checkbox" name="mentions"> When someone mentions me in a comment</label>
   </fieldset>
   <fieldset><legend>Private delivery channels</legend>
+    <p class="muted" id="personal-external-status"></p>
     <p>Link and explicitly confirm your own identity in <a href="/my-data">My data</a>, then select it here to opt into private alerts. Slack, Telegram and Teams are supported. For Teams, link from a private chat with the current Lightwork bot. Each message says why you get the alert, what it needs and by when, with a sign-in link to it, and never includes task text. Anything you already saw here is not sent again. Organization webhook alerts stay separate.</p>
     <div id="personal-external-links"></div>
+    <div id="personal-delivery-receipts"></div>
   </fieldset>
   <fieldset><legend>Project watches</legend>
     <label><input type="checkbox" name="watch_all_projects"> Watch all of my tasks, including tasks without a project</label>
@@ -68,6 +117,7 @@
   <button class="btn btn--ghost" type="button" id="notification-reload-preferences">Reload saved preferences</button>
   <p id="personal-notification-save-status" role="status" aria-live="polite"></p>
 </form>
+</details>
 {% include "_personal_alert_test.html" %}
 {% include "_personal_push_devices.html" %}
 <script src="/static/lightwork-personal-notifications.js" defer></script>
