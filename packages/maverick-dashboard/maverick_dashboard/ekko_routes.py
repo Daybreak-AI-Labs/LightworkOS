@@ -443,7 +443,7 @@ def _handoff_brief(candidate, kind: str, review) -> str:
 
 
 @router.get("/ekko", response_class=HTMLResponse)
-async def ekko_page(
+def ekko_page(
     request: Request,
     device_id: str = Query(_DEFAULT_DEVICE, min_length=1, max_length=64),
 ) -> HTMLResponse:

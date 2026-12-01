@@ -38,7 +38,14 @@ class OpenAICompatibleClient(OpenAIClient):
     DEFAULT_MODEL = "openai-compatible"
     PRICE_MODEL_PREFIX = "openai_compatible:"  # keep provider context for pricing
 
-    def __init__(self, api_key: str | None = None, base_url: str | None = None, *, environment=None):
+    def __init__(
+        self,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        *,
+        default_headers: dict[str, str] | None = None,
+        environment=None,
+    ):
         env = os.environ if environment is None else environment
         from ..config import get_provider_config
 
@@ -73,5 +80,6 @@ class OpenAICompatibleClient(OpenAIClient):
             api_key=key,
             base_url=url,
             allow_openai_env_fallback=False,
+            default_headers=default_headers,
             environment=environment,
         )

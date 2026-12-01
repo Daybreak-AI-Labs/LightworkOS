@@ -54,7 +54,7 @@ def create_shared_governance_inventory_page_router(
     router = APIRouter(tags=["shared-governance-inventory-workbench"])
 
     @router.get(PAGE_PATH, response_class=HTMLResponse, include_in_schema=False)
-    async def workbench(request: Request) -> HTMLResponse:
+    def workbench(request: Request) -> HTMLResponse:
         require_permission(request, "view")
         _tenant_selected()
         if any(key not in {"theme", "density", "font", "lang"} for key in request.query_params):

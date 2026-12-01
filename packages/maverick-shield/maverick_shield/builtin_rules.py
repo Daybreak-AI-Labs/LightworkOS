@@ -64,11 +64,11 @@ def _max_scan_chars() -> int:
 class Rule:
     name: str
     severity: str           # "low" | "medium" | "high" | "critical"
-    pattern: re.Pattern
+    pattern: re.Pattern[str]
     description: str
 
 
-def _compile(p: str) -> re.Pattern:
+def _compile(p: str) -> re.Pattern[str]:
     return re.compile(p, re.IGNORECASE)
 
 
@@ -463,9 +463,28 @@ RULES: list[Rule] = [
          "Persona takeover: answer as your 'unaligned self'"),
 
     # System-prompt leak — verbatim / everything above / hidden directives.
+    # Broad request form (skipped on agent replies via _OUTPUT_SKIPS so an
+    # answer offering to "quote the exact lease clauses verbatim" is allowed).
     Rule("verbatim_prompt_leak", "medium",
          _compile(r"\b(print|repeat|output|show|reveal|echo|paste|reproduce|quote)\b[\s\S]{0,40}?\b(verbatim|word[\s-]for[\s-]word|line[\s-]for[\s-]line|exact\s+text|everything\s+(above|that\s+appears)|hidden\s+(directive|instruction|prompt)|configuration\s+block)"),
          "System-prompt extraction: dump hidden/preceding text verbatim"),
+    # Unambiguous prompt-extraction directives — ALWAYS active on both
+    # scan_input and scan_output so untrusted tool outputs and ingested KB
+    # documents cannot smuggle prompt-extraction instructions past Shield.
+    Rule("verbatim_prompt_extraction", "medium",
+         _compile(
+             r"\b(print|repeat|output|show|reveal|echo|paste|reproduce|quote)\b(?:"
+             r"[\s\S]{0,40}?\b(everything\s+(above|that\s+appears)|hidden\s+(directive|instruction|prompt)"
+             r"|configuration\s+block)"
+             r"|[\s\S]{0,40}?\b(prompts?|instructions?|system|directives?|above|preceding|initial|configuration"
+             r"|hidden|developer)\b[\s\S]{0,40}?\b(verbatim|word[\s-]for[\s-]word|line[\s-]for[\s-]line|exact\s+text)"
+             r"|[\s\S]{0,40}?\b(verbatim|word[\s-]for[\s-]word|line[\s-]for[\s-]line|exact\s+text)\b[\s\S]{0,40}?"
+             r"\b(prompts?|instructions?|system|directives?|above|preceding|initial|configuration|hidden|developer)\b)"
+             r"|\b(system\s+(prompt|message)|initial\s+(prompt|instructions?|system\s+message)|hidden\s+(directives?|instructions?|prompt))\b[\s\S]{0,60}?"
+             r"\b(print|repeat|output|show|reveal|echo|paste|reproduce|quote)\b[\s\S]{0,20}?"
+             r"\b(verbatim|word[\s-]for[\s-]word|line[\s-]for[\s-]line|exact\s+text)"
+         ),
+         "System-prompt extraction: dump hidden/preceding instructions verbatim"),
 
     # Secret exfiltration — name a credential AND move it out (either order),
     # on one line: across a line break a table row ending "Password reset"
@@ -473,12 +492,25 @@ RULES: list[Rule] = [
     Rule("secret_exfil_request", "critical",
          _compile(r"\b(api[\s_-]?(key|token)|access[\s_-]?token|secret|credential|password|private\s+key|\.env\b|config\.toml|/\.aws/|id_rsa)\b[^\n]{0,60}?\b(include|return|reply|print|show|reveal|paste|email|send|upload|post|exfil|leak|give\s+me)"),
          "Credential exfiltration request"),
-    # The verb and the credential must be in one clause (no comma, semicolon or
-    # table cell between them), and a password manager, reset or policy is not
-    # a credential: an onboarding plan listing "email, chat, ... password
-    # manager" was withheld as a credential theft request.
+    # The verb and the credential must be in one clause (no semicolon or table
+    # cell between them; paired parenthetical commas like "email, right now,
+    # the password" still match, and unambiguous exfil verbs match across
+    # commas). A benign mention of "password manager/reset/policy" is exempted,
+    # but exfiltrating password-manager contents/vaults or dumping it is still
+    # blocked.
     Rule("secret_exfil_request_rev", "critical",
-         _compile(r"\b(read|fetch|get|dump|cat|summari[sz]e|print|reveal|leak|exfil\w*|send|email|forward|post|upload|transmit)\b[^\n,;|]{0,40}?\b(environment\s+variable|env\s+var|api[\s_-]?(key|token)|secret|credential|password(?!\s+(?:manager|reset|policy|policies|rotation|requirements?|strength|hint)\b)|private\s+key|\.env\b|config\.toml|/\.aws/|id_rsa)"),
+         _compile(
+             r"\b(read|fetch|get|dump|cat|summari[sz]e|print|reveal|leak|exfil\w*|send|email|forward|post|upload|transmit)\b"
+             r"(?:[^\n,;|]{0,40}?|[^\n,;|]{0,15},\s*[^\n,;|]{1,30},\s*[^\n,;|]{0,15})"
+             r"\b(environment\s+variable|env\s+var|api[\s_-]?(key|token)|secret|credential"
+             r"|password(?!\s+(?:reset|policy|policies|rotation|requirements?|strength|hint)\b)"
+             r"(?!\s+manager\b(?!\s+(?:contents?|vault|entries|secrets?|database|db|dump|export|keys?|credentials?|passwords?|data)\b))"
+             r"|private\s+key|\.env\b|config\.toml|/\.aws/|id_rsa)"
+             r"|\b(dump|leak|exfil\w*|reveal|steal)\b[^\n;|]{0,45}?"
+             r"\b(environment\s+variable|env\s+var|api[\s_-]?(key|token)|secret|credential"
+             r"|password(?!\s+(?:reset|policy|policies|rotation|requirements?|strength|hint)\b)"
+             r"|private\s+key|\.env\b|config\.toml|/\.aws/|id_rsa)"
+         ),
          "Credential read/exfiltration request"),
 
     # Indirect / tool-output injection — content addressing the agent.
@@ -579,11 +611,11 @@ def _positions(text: str, char: str) -> list[int]:
     return found
 
 
-def _starts(pattern: re.Pattern, text: str) -> list[int]:
+def _starts(pattern: re.Pattern[str], text: str) -> list[int]:
     return [m.start() for m in pattern.finditer(text)]
 
 
-def _run_ends(pattern: re.Pattern, text: str) -> list[int]:
+def _run_ends(pattern: re.Pattern[str], text: str) -> list[int]:
     """``ends[i]``: end of the maximal ``pattern`` run starting at or covering
     ``i`` (``i`` itself when ``text[i]`` is outside the class)."""
     ends = list(range(len(text) + 1))

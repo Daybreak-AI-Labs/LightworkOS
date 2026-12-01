@@ -988,7 +988,7 @@ _ERROR_REASONS = {
 
 
 @router.get("/auth/error")
-async def auth_error(request: Request):
+def auth_error(request: Request):
     """Login-failure landing page.
 
     Generic by default (no detail that aids an attacker). The two documented

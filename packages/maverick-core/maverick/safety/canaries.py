@@ -80,10 +80,14 @@ def check(path: str | os.PathLike, *, action: str = "access") -> None:
     with _lock:
         hit = p in _canaries
     if hit:
-        # Audit-log before raising. Fail-safe (audit failures don't block).
+        # Audit-log before raising. Fail-safe on non-refusal errors, but never
+        # swallow AuditRefused.
+        from ..audit import AuditRefused, record
+
         try:
-            from ..audit import record
             record("sandbox_canary_fired", path=p, action=action)
+        except AuditRefused:
+            raise
         except Exception:  # pragma: no cover
             pass
         raise SandboxCanaryFired(p, action)

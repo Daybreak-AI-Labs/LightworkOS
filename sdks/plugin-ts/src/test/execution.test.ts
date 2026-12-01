@@ -128,6 +128,19 @@ test("oversized handler output fails after one invocation", async () => {
   assert.equal(calls, 1);
 });
 
+test("handler output whose frame plus newline exceeds MAX_FRAME_BYTES is rejected", async () => {
+  const emptyReplyLen = Buffer.byteLength(
+    JSON.stringify({ id: "logical-1", attempt: 1, effect: "completed", result: "" })
+  );
+  const exactBody = "x".repeat(MAX_FRAME_BYTES - emptyReplyLen);
+  const tooBig = defineTool({ name: "fixture", description: "fixture", inputSchema: {}, handler: () => exactBody });
+  await assert.rejects(run(tooBig, request()), /frame too large/);
+  const justFits = defineTool({ name: "fixture", description: "fixture", inputSchema: {}, handler: () => exactBody.slice(1) });
+  const out = await run(justFits, request());
+  assert.equal(out.length, 1);
+  assert.equal((out[0].result as string).length, exactBody.length - 1);
+});
+
 test("output backpressure prevents another handler from starting", async () => {
   let calls = 0;
   let release: (() => void) | undefined;

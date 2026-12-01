@@ -4536,7 +4536,7 @@ def overview(request: Request) -> HTMLResponse:
 
 
 @app.get("/redact", response_class=HTMLResponse)
-async def redact_page(request: Request) -> HTMLResponse:
+def redact_page(request: Request) -> HTMLResponse:
     """Granular redaction UI (preview/select/scrub via /api/v1/redact/preview)."""
     return templates.TemplateResponse(request, "redact.html", {})
 
@@ -4614,7 +4614,7 @@ def workforce_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/learning", response_class=HTMLResponse)
-async def learning_page(request: Request) -> HTMLResponse:
+def learning_page(request: Request) -> HTMLResponse:
     """Accumulated learning: which learning systems are on, and the durable,
     per-tenant judgement the workforce has accumulated (Operating Record +
     grounded outcomes + self-taught capabilities). Read-only; same numbers as
@@ -4684,7 +4684,7 @@ def _flow_feedback_summary() -> list[dict]:
 
 
 @app.get("/perf", response_class=HTMLResponse)
-async def perf_page(request: Request) -> HTMLResponse:
+def perf_page(request: Request) -> HTMLResponse:
     """Admin diagnostics: SLA + benchmark history (data via /api/v1/perf)."""
     return templates.TemplateResponse(request, "perf.html", {})
 
@@ -4876,7 +4876,7 @@ def goal_set_project(
 
 
 @app.get("/styles", response_class=HTMLResponse)
-async def styles_page(request: Request) -> HTMLResponse:
+def styles_page(request: Request) -> HTMLResponse:
     """Output styles -- the response style applied to every run."""
     require_global_permission(request, "operate")
     from maverick.styles import active_style_name, all_styles
@@ -4999,7 +4999,7 @@ def deliverables_page(request: Request, role: str = "") -> HTMLResponse:
 
 
 @app.get("/action-center", response_class=HTMLResponse)
-async def action_center_page(request: Request) -> HTMLResponse:
+def action_center_page(request: Request) -> HTMLResponse:
     from .action_center_api import require_enabled
     from .draft_api import context_for
     from .navigation_api import areas_redirect
@@ -5015,7 +5015,7 @@ async def action_center_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/workflow-readiness", response_class=HTMLResponse)
-async def workflow_readiness_page(request: Request) -> HTMLResponse:
+def workflow_readiness_page(request: Request) -> HTMLResponse:
     from maverick import config
 
     from .workflow_readiness import for_request
@@ -5040,7 +5040,7 @@ def workspaces_alias() -> RedirectResponse:
 
 
 @app.get("/tenants", response_class=HTMLResponse)
-async def tenants_page(request: Request) -> HTMLResponse:
+def tenants_page(request: Request) -> HTMLResponse:
     """Operator console: the provisioned-tenant roster (status / plan / quota).
 
     Cross-tenant control-plane data, so it is admin-only: the RBAC "admin"
@@ -5139,7 +5139,7 @@ def _tenant_overview_rows() -> list[dict]:
 
 
 @app.get("/tenants/overview", response_class=HTMLResponse)
-async def tenants_overview_page(request: Request) -> HTMLResponse:
+def tenants_overview_page(request: Request) -> HTMLResponse:
     """Multi-tenant view: per-tenant goal/spend rollup for the operator.
 
     Admin-only exactly like ``/tenants`` (cross-tenant control-plane data):
@@ -5188,7 +5188,7 @@ def _feature_label(feature: str) -> str:
 
 
 @app.get("/tenants/{tenant_id}/features", response_class=HTMLResponse)
-async def tenant_features_page(request: Request, tenant_id: str) -> HTMLResponse:
+def tenant_features_page(request: Request, tenant_id: str) -> HTMLResponse:
     """Per-tenant feature overrides: toggle individual capabilities on/off on
     top of the tenant's plan (tier).
 
@@ -5248,7 +5248,7 @@ async def tenant_features_page(request: Request, tenant_id: str) -> HTMLResponse
 
 
 @app.get("/skills", response_class=HTMLResponse)
-async def skills_page(request: Request) -> HTMLResponse:
+def skills_page(request: Request) -> HTMLResponse:
     # Same opt-in the create/install API enforces; the page only reads it so
     # it can say "switched off" instead of offering forms that would fail.
     from maverick.skills import url_install_allowed
@@ -5262,7 +5262,7 @@ async def skills_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/learned", response_class=HTMLResponse)
-async def learned_page(request: Request) -> HTMLResponse:
+def learned_page(request: Request) -> HTMLResponse:
     """Self-learning observability: the learned-capability ledger + the
     on-disk generated tools, with a remove action per generated tool."""
     from .api import _learned_snapshot
@@ -5686,7 +5686,7 @@ async def vendor_detail_page(request: Request, vendor_id: str) -> HTMLResponse:
 
 
 @app.get("/privacy/dsar/{request_id}", response_class=HTMLResponse)
-async def dsar_detail_page(request: Request, request_id: str) -> HTMLResponse:
+def dsar_detail_page(request: Request, request_id: str) -> HTMLResponse:
     """One DSAR with its fulfillment trail: the SLA clock, identity
     verification, collection sources, and the response link's delivery
     state (reads used against the cap; never the token itself)."""
@@ -5743,7 +5743,7 @@ async def dsar_detail_page(request: Request, request_id: str) -> HTMLResponse:
 
 
 @app.get("/consent", response_class=HTMLResponse)
-async def consent_preferences_page(request: Request) -> HTMLResponse:
+def consent_preferences_page(request: Request) -> HTMLResponse:
     """Consumer consent operations, separate from agent-action approvals."""
     require_permission(request, "operate")
     from maverick import consent_analytics, consent_preferences, consent_registry
@@ -5761,7 +5761,7 @@ async def consent_preferences_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/consent/publishing", response_class=HTMLResponse)
-async def consent_publishing_page(request: Request) -> HTMLResponse:
+def consent_publishing_page(request: Request) -> HTMLResponse:
     """Versioned public experience configuration, promotion, and rollback."""
     require_permission(request, "operate")
     from collections.abc import Mapping
@@ -5791,7 +5791,7 @@ async def consent_publishing_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/consent/experiments", response_class=HTMLResponse)
-async def consent_experiments_page(request: Request) -> HTMLResponse:
+def consent_experiments_page(request: Request) -> HTMLResponse:
     """Governed consent presentation experiments and bounded analytics."""
 
     require_permission(request, "operate")
@@ -5809,7 +5809,7 @@ async def consent_experiments_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/consent/delivery", response_class=HTMLResponse)
-async def consent_delivery_page(request: Request) -> HTMLResponse:
+def consent_delivery_page(request: Request) -> HTMLResponse:
     """Durable signed preference-delivery operations and recovery."""
     require_permission(request, "operate")
     from maverick import consent_delivery
@@ -5827,7 +5827,7 @@ async def consent_delivery_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/consent/public-clients", response_class=HTMLResponse)
-async def consent_public_clients_page(request: Request) -> HTMLResponse:
+def consent_public_clients_page(request: Request) -> HTMLResponse:
     """Origin-bound public SDK enrollment and capability revocation."""
     require_permission(request, "operate")
     from .consent_public_admin_api import _enabled
@@ -5862,7 +5862,7 @@ def consent_profile_data_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/consent/scan-inventory", response_class=HTMLResponse)
-async def consent_scan_inventory_page(request: Request) -> HTMLResponse:
+def consent_scan_inventory_page(request: Request) -> HTMLResponse:
     """Scheduled, reviewed-only browser tracker discovery operations."""
 
     require_permission(request, "operate")
@@ -5880,7 +5880,7 @@ async def consent_scan_inventory_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/consent/scan-notice-proposals", response_class=HTMLResponse)
-async def consent_scan_notice_proposals_page(request: Request) -> HTMLResponse:
+def consent_scan_notice_proposals_page(request: Request) -> HTMLResponse:
     """Reviewed scan-to-structured-disclosure proposal workbench."""
 
     require_permission(request, "operate")
@@ -5908,7 +5908,7 @@ def _trust_center_branding_enabled() -> bool:
 
 
 @app.get("/consent/trust-center-authority", response_class=HTMLResponse)
-async def consumer_trust_center_authority_page(request: Request) -> HTMLResponse:
+def consumer_trust_center_authority_page(request: Request) -> HTMLResponse:
     """Digest-only Trust Center context and four-eyes authority workbench."""
 
     require_permission(request, "operate")
@@ -5970,7 +5970,7 @@ def data_use_governance_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/data-use/providers", response_class=HTMLResponse)
-async def data_use_providers_page(request: Request) -> HTMLResponse:
+def data_use_providers_page(request: Request) -> HTMLResponse:
     """Controlled Snowflake and Databricks enrollment/execution workspace."""
 
     require_permission(request, "operate")
@@ -6115,7 +6115,7 @@ def privacy_rights_consumer_delivery_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/privacy/rights-form", response_class=HTMLResponse)
-async def privacy_rights_form_page(request: Request) -> HTMLResponse:
+def privacy_rights_form_page(request: Request) -> HTMLResponse:
     """Administration of the public rights-request form: properties, the
     public link and embed snippet, and the email templates."""
     require_permission(request, "operate")
@@ -6129,7 +6129,7 @@ async def privacy_rights_form_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/privacy/notice-governance", response_class=HTMLResponse)
-async def privacy_notice_governance_page(request: Request) -> HTMLResponse:
+def privacy_notice_governance_page(request: Request) -> HTMLResponse:
     """Approval-gated privacy-notice publication-intent workbench."""
 
     require_permission(request, "operate")
@@ -6149,7 +6149,7 @@ async def privacy_notice_governance_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/privacy/board", response_class=HTMLResponse)
-async def privacy_board_page(request: Request) -> HTMLResponse:
+def privacy_board_page(request: Request) -> HTMLResponse:
     """The privacy command center: the whole program on one live board --
     KPI tiles with deltas, the risk mix and burn-down, 12 months of
     throughput, DSAR SLA runway, transfer safeguards, AI Act tiers, and
@@ -6160,7 +6160,7 @@ async def privacy_board_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/privacy/report", response_class=HTMLResponse)
-async def privacy_report_page(request: Request) -> HTMLResponse:
+def privacy_report_page(request: Request) -> HTMLResponse:
     """The privacy program report: a print-friendly board pack over every
     register. Same operate floor as the workspace it summarizes."""
     require_permission(request, "operate")
@@ -6195,7 +6195,7 @@ def third_party_intelligence_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/governance-agents", response_class=HTMLResponse)
-async def governance_agents_page(request: Request) -> HTMLResponse:
+def governance_agents_page(request: Request) -> HTMLResponse:
     """Closed packaged agents over server-resolved governance evidence."""
 
     require_permission(request, "view")
@@ -7211,7 +7211,7 @@ async def governance_workspace_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/security/threats", response_class=HTMLResponse)
-async def platform_threats_page(request: Request) -> HTMLResponse:
+def platform_threats_page(request: Request) -> HTMLResponse:
     """Internal Lightwork platform threat-hunter console."""
     require_permission(request, "operate")
     from maverick import platform_hunt
@@ -7228,7 +7228,7 @@ async def platform_threats_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/security/soc", response_class=HTMLResponse)
-async def environment_threats_page(request: Request) -> HTMLResponse:
+def environment_threats_page(request: Request) -> HTMLResponse:
     """Customer-environment defensive SOC hunter console."""
     require_permission(request, "operate")
     from maverick import env_hunt
@@ -7261,7 +7261,7 @@ async def environment_threats_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/finance/board", response_class=HTMLResponse)
-async def finance_board_page(request: Request) -> HTMLResponse:
+def finance_board_page(request: Request) -> HTMLResponse:
     """The finance command center: the board chassis parameterized to the
     finance department — control tests, close readiness, SoD lint, the
     coverage posture (never an audit opinion), the license renewal runway,
@@ -7273,7 +7273,7 @@ async def finance_board_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/finance", response_class=HTMLResponse)
-async def finance_page(request: Request) -> HTMLResponse:
+def finance_page(request: Request) -> HTMLResponse:
     """The Finance workspace: the same chassis over the finance team's
     assessment types — SOX controls, fraud risk, ITGC, credit risk, and
     close readiness — with the shared review pop-out."""
@@ -7602,7 +7602,7 @@ def _provider_integration_inventory(workspace: dict) -> list[dict]:
 
 
 @app.get("/providers", response_class=HTMLResponse)
-async def providers_page(request: Request) -> HTMLResponse:
+def providers_page(request: Request) -> HTMLResponse:
     from maverick.provider_health import get as _health
 
     from .provider_readiness import workspace_readiness
@@ -7843,7 +7843,7 @@ async def audit_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/partner", response_class=HTMLResponse)
-async def partner_page(request: Request) -> HTMLResponse:
+def partner_page(request: Request) -> HTMLResponse:
     """The partner fleet console: every client deployment this partner
     operates -- health, latency, agent version, white-label theme, and the
     summed value ledgers. Reading is operate-tier; adding/removing tenants
@@ -8055,7 +8055,7 @@ async def external_agent_scorecard(request: Request, agent_id: str) -> HTMLRespo
 
 
 @app.get("/discovery", response_class=HTMLResponse, response_model=None)
-async def discovery_page(request: Request) -> HTMLResponse | RedirectResponse:
+def discovery_page(request: Request) -> HTMLResponse | RedirectResponse:
     """Inventory every governable surface the deployment exposes (tools, MCP
     servers, providers, channels, external agents). In areas navigation it
     is the Permissions page's Inventory tab."""
@@ -8071,7 +8071,7 @@ async def discovery_page(request: Request) -> HTMLResponse | RedirectResponse:
 
 
 @app.get("/simulate", response_class=HTMLResponse)
-async def simulate_page(request: Request) -> HTMLResponse:
+def simulate_page(request: Request) -> HTMLResponse:
     """Dry-run a proposed action: its risk + whether it would be gated, no run."""
     from . import simulate_choices
     from .control_plane import simulate_action
@@ -8154,7 +8154,7 @@ async def simulate_research_page(
 
 
 @app.get("/compartments", response_class=HTMLResponse)
-async def compartments_page(
+def compartments_page(
     request: Request,
     q: str = Query(default="", max_length=128),
     page: int = Query(default=1, ge=1, le=100_000),
@@ -8554,7 +8554,7 @@ def model_picker_options() -> list[tuple[str, str]]:
 
 
 @app.get("/roles", response_class=HTMLResponse)
-async def roles_page(request: Request) -> HTMLResponse:
+def roles_page(request: Request) -> HTMLResponse:
     """The per-client roles editor: each core role (orchestrator, coder, ...)
     with an editable system-prompt addendum AND an editable per-role model
     (picked from the catalogue) + reasoning effort. ``?role=`` opens that role.
@@ -8888,7 +8888,7 @@ def _run_tree_context(request: Request) -> dict:
 
 
 @app.get("/safety", response_class=HTMLResponse)
-async def safety_page(request: Request) -> HTMLResponse:
+def safety_page(request: Request) -> HTMLResponse:
     """Shield activity: what the safety layer blocked, by stage and reason."""
     from collections import Counter
 
@@ -8977,7 +8977,7 @@ _COMPLIANCE_TABS = (("", "Coverage", "/compliance"), ("overview", "Overview", "/
 
 
 @app.get("/compliance", response_class=HTMLResponse)
-async def compliance_page(request: Request, tab: str = "") -> HTMLResponse:
+def compliance_page(request: Request, tab: str = "") -> HTMLResponse:
     """Auditor-ready control-coverage report (GDPR + EU AI Act + US frameworks).
 
     Org/system-level posture (like /safety), grouped by framework. The
@@ -9074,7 +9074,7 @@ async def compliance_set_owner(request: Request) -> RedirectResponse:
 
 
 @app.get("/compliance/policy-links", response_class=HTMLResponse)
-async def policy_publication_links_page(request: Request) -> HTMLResponse:
+def policy_publication_links_page(request: Request) -> HTMLResponse:
     """Review-gated evergreen public and private policy-link workspace."""
 
     require_permission(request, "operate")
@@ -9092,7 +9092,7 @@ async def policy_publication_links_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/compliance/scoping", response_class=HTMLResponse)
-async def compliance_scoping_page(request: Request) -> HTMLResponse:
+def compliance_scoping_page(request: Request) -> HTMLResponse:
     """Closed-questionnaire technology-risk compliance-scoping workbench."""
 
     require_permission(request, "operate")
@@ -9110,7 +9110,7 @@ async def compliance_scoping_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/compliance/scope-actions", response_class=HTMLResponse)
-async def compliance_scope_actions_page(request: Request) -> HTMLResponse:
+def compliance_scope_actions_page(request: Request) -> HTMLResponse:
     """Scope-derived control and evidence-task planning workbench."""
 
     require_permission(request, "operate")
@@ -9155,7 +9155,7 @@ def trc_continuous_evidence_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/plugins", response_class=HTMLResponse)
-async def plugins_page(request: Request) -> HTMLResponse:
+def plugins_page(request: Request) -> HTMLResponse:
     """Show discovery, configuration, trust-gate, and import status."""
     require_global_permission(request, "admin")
     try:
@@ -9412,7 +9412,7 @@ def _settle_plugins_quorum(approved: str | None) -> None:
 
 
 @app.get("/mcp", response_class=HTMLResponse)
-async def mcp_page(request: Request, saved: str = "") -> HTMLResponse:
+def mcp_page(request: Request, saved: str = "") -> HTMLResponse:
     """MCP servers: config.toml entries (read-only here) plus dashboard-added
     servers (overlay, removable). Admins add a new server from the form below —
     no config.toml editing needed."""
@@ -10021,7 +10021,7 @@ _PERMISSION_TABS = (("", "Permissions", "/permissions"), ("inventory", "Inventor
 
 
 @app.get("/permissions", response_class=HTMLResponse)
-async def permissions_page(
+def permissions_page(
     request: Request,
     q: str = Query(default="", max_length=128),
     state: str = Query(default="all"),
@@ -10522,7 +10522,7 @@ def fleets_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/cache", response_class=HTMLResponse)
-async def cache_page(request: Request) -> HTMLResponse:
+def cache_page(request: Request) -> HTMLResponse:
     """In-process cache stats + purge buttons."""
     from maverick.cache import stats
 
@@ -10605,7 +10605,7 @@ def template_market_entries(principal: str | None = None) -> list[dict]:
 
 
 @app.get("/templates", response_class=HTMLResponse)
-async def templates_market_page(request: Request) -> HTMLResponse:
+def templates_market_page(request: Request) -> HTMLResponse:
     """Visual goal-templates marketplace: browse the catalog with ratings and
     one-click "use template" (prefills the chat form via query params — the
     goal never auto-starts)."""
@@ -15296,7 +15296,7 @@ def graph_editor_page(request: Request, view: str = "") -> HTMLResponse:
 
 
 @app.get("/goal-builder", response_class=HTMLResponse)
-async def goal_builder_page(request: Request) -> HTMLResponse:
+def goal_builder_page(request: Request) -> HTMLResponse:
     """Drag-and-drop goal builder: compose a brief from blocks, then run it."""
     from .navigation_api import areas_redirect
 
@@ -15314,7 +15314,7 @@ _FLOW_ID = re.compile(r"[A-Za-z0-9_-]{1,120}")
 
 
 @app.get("/workflow-builder", response_class=HTMLResponse)
-async def workflow_builder_page(
+def workflow_builder_page(
     request: Request,
     template: str | None = None,
     edit: str | None = None,
@@ -15535,7 +15535,7 @@ def workflows_index_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/flows/analytics", response_class=HTMLResponse)
-async def flow_analytics_page(request: Request) -> HTMLResponse:
+def flow_analytics_page(request: Request) -> HTMLResponse:
     """Per-flow run analytics (volume, success rate, duration p50/p95, top
     errors). Data comes from /api/v1/flows/analytics client-side."""
     from maverick import flow
@@ -15547,7 +15547,7 @@ async def flow_analytics_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/connections", response_class=HTMLResponse)
-async def connections_page(request: Request) -> HTMLResponse:
+def connections_page(request: Request) -> HTMLResponse:
     """Manage named SaaS connections (base URL + sealed token) so connectors can
     be wired without env vars. CRUD + reachability test go through
     /api/v1/connections; the feature gate is enforced there."""
@@ -15597,7 +15597,7 @@ async def connections_page(request: Request) -> HTMLResponse:
     response_class=HTMLResponse,
     name="flow_designer_edit_page",
 )
-async def flow_designer_page(
+def flow_designer_page(
     request: Request, flow_id: str = "", from_template: str = ""
 ) -> Response:
     """The visual flow designer -- a canvas node editor + the natural-language
@@ -15649,7 +15649,7 @@ def _flow_designer_context(request: Request, flow_id: str, from_template: str) -
 
 
 @app.get("/flows/{flow_id}/runs/{run_id}", response_class=HTMLResponse)
-async def flow_run_page(request: Request, flow_id: str, run_id: str) -> HTMLResponse:
+def flow_run_page(request: Request, flow_id: str, run_id: str) -> HTMLResponse:
     """The run viewer: one flow run's node-by-node timeline, inputs/outputs
     (redacted), and the recovery actions (approve/reject, retry, retry from the
     failed step). Data comes from /api/v1/flows/runs/{run_id} client-side, so
@@ -15755,7 +15755,7 @@ def automations_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/embed-demo", response_class=HTMLResponse)
-async def embed_demo_page(request: Request) -> HTMLResponse:
+def embed_demo_page(request: Request) -> HTMLResponse:
     """Demo + honest usage notes for the <maverick-analytics> web component."""
     return templates.TemplateResponse(request, "embed_demo.html", {})
 
@@ -15776,7 +15776,7 @@ def _sparkline_points(values: list[float], width: int = 160, height: int = 36, p
 
 
 @app.get("/benchmarks", response_class=HTMLResponse)
-async def benchmarks_page(request: Request) -> HTMLResponse:
+def benchmarks_page(request: Request) -> HTMLResponse:
     """Continuous-benchmark history: this deployment's recorded runs only.
 
     Per-suite trend sparklines + a comparison table over the real

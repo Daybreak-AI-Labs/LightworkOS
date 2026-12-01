@@ -69,7 +69,7 @@ def _money(value: Decimal, decimals: int) -> str:
     return f"{value:,.{decimals}f}"
 
 
-def _candidates(segment, everything, earlier) -> list[Decimal]:
+def _candidates(segment: list[tuple[Decimal, bool]], everything: list[tuple[Decimal, bool]], earlier: list[tuple[Decimal, bool]]) -> list[Decimal]:
     """What a total row may equal: each set's sum, with subtractive rows
     either way, and each set's average."""
     out: list[Decimal] = []
@@ -87,9 +87,15 @@ def _candidates(segment, everything, earlier) -> list[Decimal]:
     return out
 
 
+_NON_ADDITIVE_HEADER = re.compile(
+    r"\b(?:unique|distinct|median|weighted|rate|ratio|score|index|p50|p90|p95|p99|avg|average|mean|min|max)\b",
+    re.IGNORECASE,
+)
+
+
 def _column_issues(header: str, labels: list[str], cells: list[Any]) -> list[str]:
     kinds = [_cell(c) for c in cells]
-    if any(kind in ("percent", "text") for kind, _, _ in kinds) or "%" in header:
+    if any(kind in ("percent", "text") for kind, _, _ in kinds) or "%" in header or _NON_ADDITIVE_HEADER.search(header):
         return []
     decimals = max([d for _, _, d in kinds] + [0])
     issues: list[str] = []
@@ -169,7 +175,7 @@ def _line_issue(line: str, header: list[str], body: list[list[Any]]) -> str | No
     return f'"{text}" does not match the table: its {name} column adds to {_money(total, decimals)}.'
 
 
-def _markdown_tables(text: str):
+def _markdown_tables(text: str) -> Any:
     """``(header, body, lines after)`` for each Markdown table in ``text``."""
     lines = text.splitlines()
     index = 0
@@ -277,6 +283,21 @@ def _given_figures(given: str) -> set[Decimal]:
     return _returned_figures(given) | _whole_figures(given) | _cents_figures(given)
 
 
+_CURRENCY_CENTS = re.compile(
+    r"[$€£]\s*(\d{1,3}(?:,\d{3})+|\d+)(\.\d{2})(?![\d,]*%)(?!\w)"
+)
+
+
+def _drift_answer_figures(text: str) -> set[Decimal]:
+    """Two-decimal figures in an answer eligible for cents-drift checking:
+    currency-prefixed amounts >= 10.00, or unprefixed figures >= 100.00
+    (small plain decimals like 12.34 ms or 42.75 collide across unrelated
+    rows in dense numeric tables)."""
+    currency = {Decimal(w.replace(",", "") + d) for w, d in _CURRENCY_CENTS.findall(text or "") if len(w.replace(",", "")) >= 2}
+    large = {v for v in _cents_figures(text) if abs(v) >= 100}
+    return currency | large
+
+
 def drift_issues(answer: str, evidence: str, given: str = "") -> list[str]:
     """Figures in ``answer`` that look like a tool's result with the cents
     garbled: absent from everything the tools returned, while a tool returned
@@ -295,7 +316,7 @@ def drift_issues(answer: str, evidence: str, given: str = "") -> list[str]:
     for value in found:
         by_whole.setdefault(int(value), set()).add(value)
     issues = []
-    for value in sorted(_cents_figures(answer)):
+    for value in sorted(_drift_answer_figures(answer)):
         near = by_whole.get(int(value), set()) - {value}
         # A tool's 4589.4534 is the answer's 4,589.45 rounded to cents: it went
         # back as "gives 4,589.45, but the tools returned 4,589.45".
@@ -577,7 +598,7 @@ def _request_periods(given: str, today: datetime.date) -> tuple[set[datetime.dat
     return days, months
 
 
-def _request_clears(given: str, today: datetime.date):
+def _request_clears(given: str, today: datetime.date) -> Any:
     """Whether the person's request states a date: in full, by its month and
     day ("as of 10/31", "Oct 31") within a year of today, or as the end of a
     period it names ("October 2026", "Q3", "last month", "FY2026",
@@ -723,13 +744,13 @@ def recalled_issues(answer: str, recalled: str, evidence: str, given: str = "",
         # A date the tools returned in any form, one the request states or
         # implies, or today's (a recurring report "as of" today) is not copied.
         today = today or datetime.date.today()
-        returned, requested = _dates(evidence, clearing=True), _request_clears(given, today)
+        returned_dates, requested = _dates(evidence, clearing=True), _request_clears(given, today)
         # A statement line's "10/15" or a timesheet's "Tue 11/10" names the
         # day without its year: within a year of today, that day is the tool's.
         year_less = _year_less_days(evidence)
         issues += [f"The answer gives {_long_date(day)}, which comes from a past task's result, not from this "
                    "task's files." for day in sorted(dates)
-                   if day not in returned and not requested(day) and abs((day - today).days) > 1
+                   if day not in returned_dates and not requested(day) and abs((day - today).days) > 1
                    and not ((day.month, day.day) in year_less and abs(day.year - today.year) <= 1)]
     issues = issues[:MAX_ISSUES]
     has_figures, has_dates = (any(issue.endswith(end) for issue in issues)
@@ -772,7 +793,8 @@ def percent_issues(answer: str) -> list[str]:
         if len(percents) != 1 or not 1 <= len(amounts) <= 2 or line.lstrip().startswith("|"):
             continue  # a table row's percentage is usually a ratio of its own, such as growth
         last = list(_CENTS.finditer(line))[-1].start()
-        if _PERCENT.search(line).start() > last:
+        pct_match = _PERCENT.search(line)
+        if pct_match is None or pct_match.start() > last:
             continue  # "X% of" puts the rate before the amount it gives
         rate, shown = Decimal(percents[0]), amounts[-1]
         nearby = amounts[:-1] + [Decimal(raw.replace(",", "")) for other in lines[max(0, index - 3):index + 4]

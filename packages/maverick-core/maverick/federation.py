@@ -280,6 +280,7 @@ class _FederationState:
         try:
             if not existed:
                 harden_path_permissions(self.path, 0o600)
+            conn.execute("PRAGMA busy_timeout=10000")
             conn.execute("PRAGMA synchronous=FULL")
             conn.executescript("""
                 CREATE TABLE IF NOT EXISTS replay_claims (
@@ -624,12 +625,14 @@ def _to_int(value: Any) -> int:
 
 
 def _default_record(kind: str, **kw: Any) -> None:
-    """Default audit seam -> :func:`maverick.audit.record`. Never raises:
-    an audit-path failure must not break a delegation (the writer itself is
-    already fail-safe; this also covers a stripped/vendored audit package)."""
+    """Default audit seam -> :func:`maverick.audit.record`. Re-raises
+    :class:`AuditRefused` per the audit refusal contract; other failures log."""
+    from .audit import AuditRefused, record
+
     try:
-        from .audit import record
         record(kind, **kw)
+    except AuditRefused:
+        raise
     except Exception as e:
         log.warning("federation: audit record failed: %s", e)
 

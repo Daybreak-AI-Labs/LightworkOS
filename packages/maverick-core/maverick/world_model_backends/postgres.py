@@ -3311,6 +3311,60 @@ class PostgresWorldModel:
             rows = cur.fetchall()
         return [_dec_goal_row(r) for r in rows]
 
+    def goal_states(self, *, owner: str | None = None, limit: int = 10_000,
+                    offset: int = 0, order: str = "asc") -> list[tuple[int, str, float | None]]:
+        """``(id, status, updated_at)`` without decrypting goal bodies."""
+        direction = "DESC" if order.lower() == "desc" else "ASC"
+        frag, fparams = _tenant_scope()
+        conds: list[str] = []
+        params: list = []
+        if owner is not None:
+            conds.append("owner = %s")
+            params.append(owner)
+        if frag:
+            conds.append(frag)
+            params += fparams
+        where = (" WHERE " + " AND ".join(conds)) if conds else ""
+        sql = f"SELECT id, status, updated_at FROM goals{where} ORDER BY id {direction} LIMIT %s OFFSET %s"
+        params.extend((max(1, int(limit)), max(0, int(offset))))
+        with self._tx() as cur:
+            cur.execute(sql, tuple(params))
+            rows = cur.fetchall()
+        return [(int(row[0]), row[1], row[2]) for row in rows]
+
+    def goals_due_by(self, horizon: float, *, owner: str | None = None,
+                     limit: int = 2000) -> list[PGGoal]:
+        """Pending or active goals with a non-zero deadline at or before
+        ``horizon`` among the ``limit`` oldest tenant/owner-scoped goals."""
+        frag, fparams = _tenant_scope()
+        conds: list[str] = []
+        params: list = []
+        if owner is not None:
+            conds.append("owner = %s")
+            params.append(owner)
+        if frag:
+            conds.append(frag)
+            params += fparams
+        where = (" WHERE " + " AND ".join(conds)) if conds else ""
+        cols = (
+            "id, parent_id, title, description, status, "
+            "created_at, updated_at, deadline, result, owner, execution_principal, "
+            "domain, project_id, tenant_id IS NULL AS _is_legacy"
+        )
+        sql = (
+            "SELECT id, parent_id, title, description, status, "
+            "created_at, updated_at, deadline, result, owner, execution_principal, "
+            "domain, project_id, _is_legacy "
+            f"FROM (SELECT {cols} FROM goals{where} ORDER BY id ASC LIMIT %s) sub "
+            "WHERE status IN ('pending', 'active') AND deadline IS NOT NULL "
+            "AND deadline != 0 AND deadline <= %s ORDER BY id ASC"
+        )
+        params.extend((max(1, int(limit)), float(horizon)))
+        with self._tx() as cur:
+            cur.execute(sql, tuple(params))
+            rows = cur.fetchall()
+        return [_dec_goal_row(r) for r in rows]
+
     def recent_goals_by_domain(self, domains: list[str], *, owner: str | None = None,
                                per_domain: int = 5) -> dict[str, list[PGGoal]]:
         """The newest ``per_domain`` goals of each listed domain, newest first.
@@ -3888,6 +3942,69 @@ class PostgresWorldModel:
         return [EpisodeSpend(r[0], r[1], r[2], r[3],
                              _unseal(r[4], "episodes.outcome", legacy_row=r[11]),
                              r[5], r[6], r[7], r[8], r[9], r[10]) for r in rows]
+
+    def episodes_by_goal(self, goal_ids, *, per_goal: int = 50) -> dict[int, list]:
+        """The newest ``per_goal`` runs of each listed goal, newest first."""
+        from ..world_records import EpisodeSpend
+
+        ids = list(dict.fromkeys(int(goal_id) for goal_id in goal_ids))
+        limit = int(per_goal)
+        found: dict[int, list] = {gid: [] for gid in ids}
+        if not ids or limit <= 0:
+            return found
+        cols = (
+            "e.id, e.goal_id, e.started_at, e.ended_at, e.outcome, "
+            "COALESCE(e.cost_dollars, 0), COALESCE(e.input_tokens, 0), "
+            "COALESCE(e.output_tokens, 0), COALESCE(e.tool_calls, 0), "
+            "COALESCE(e.cache_read_tokens, 0), COALESCE(e.cache_write_tokens, 0), "
+            + _legacy_of("goals", "e.goal_id")
+        )
+        frag, fparams = _tenant_scope("g.tenant_id")
+        table = "episodes e JOIN goals g ON g.id = e.goal_id" if frag else "episodes e"
+        where = f"e.goal_id = %s AND {frag}" if frag else "e.goal_id = %s"
+        sql = f"SELECT {cols} FROM {table} WHERE {where} ORDER BY e.started_at DESC LIMIT %s"
+        rows: list = []
+        with self._tx() as cur:
+            for gid in ids:
+                cur.execute(sql, (gid, *fparams, limit))
+                rows.extend(cur.fetchall())
+        for r in rows:
+            found[int(r[1])].append(EpisodeSpend(
+                r[0], r[1], r[2], r[3],
+                _unseal(r[4], "episodes.outcome", legacy_row=r[11]),
+                r[5], r[6], r[7], r[8], r[9], r[10],
+            ))
+        return found
+
+    def episodes_for_owner_goals(self, owner: str, *, goal_limit: int = 10_000,
+                                 limit: int = 500) -> list:
+        """The owner's runs for their newest ``goal_limit`` goals."""
+        from ..world_records import EpisodeSpend
+
+        cols = (
+            "e.id, e.goal_id, e.started_at, e.ended_at, e.outcome, "
+            "COALESCE(e.cost_dollars, 0), COALESCE(e.input_tokens, 0), "
+            "COALESCE(e.output_tokens, 0), COALESCE(e.tool_calls, 0), "
+            "COALESCE(e.cache_read_tokens, 0), COALESCE(e.cache_write_tokens, 0), "
+            "g._is_legacy"
+        )
+        frag, fparams = _tenant_scope()
+        sub_where = f"owner = %s AND {frag}" if frag else "owner = %s"
+        sql = (
+            f"SELECT {cols} FROM episodes e JOIN ("
+            f"SELECT id, tenant_id IS NULL AS _is_legacy FROM goals WHERE {sub_where} "
+            "ORDER BY id DESC LIMIT %s"
+            ") g ON e.goal_id = g.id ORDER BY g.id DESC, e.started_at DESC LIMIT %s"
+        )
+        params = (owner, *fparams, max(1, int(goal_limit)), max(1, int(limit)))
+        with self._tx() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+        return [EpisodeSpend(
+            r[0], r[1], r[2], r[3],
+            _unseal(r[4], "episodes.outcome", legacy_row=r[11]),
+            r[5], r[6], r[7], r[8], r[9], r[10],
+        ) for r in rows]
 
     def episode_costs_since(self, since: float, *, limit: int = 100_000) -> list[tuple[str, float, float]]:
         """Finished runs that ended at or after ``since``, oldest first, as

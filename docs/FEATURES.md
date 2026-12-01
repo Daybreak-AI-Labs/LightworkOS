@@ -456,16 +456,16 @@ Settings and the installation wizard.
   carries the whole previous answer up to 8,000 characters, so "update the
   payroll" or "put those emails in a Word document" works on what came
   before.
-- **Commands in a closed container run without asking**
+- **Commands in a closed container can run without asking (opt-in)**
   (`sandbox/contained_commands.py`, `[sandbox]
-  contained_commands_without_approval`, default on, off on enterprise
-  installs) — a shell command in a Docker, Podman or gVisor container with
-  its network off runs at once and is recorded in the audit log
-  (`shell_contained_run`), so a task that needs a short script no longer
-  stalls on the Approvals page. Host commands always ask; an explicit asking
-  consent mode, director mode and a workspace file turning it off keep the
-  approval. The setup wizard asks, and Settings > Protected work area has the
-  switch.
+  contained_commands_without_approval`, default off; requires explicit opt-in) —
+  when enabled, a shell command in a non-root Docker, Podman or gVisor
+  container with its network off runs at once and is recorded in the audit log
+  (`shell_contained_run`), so a task that needs a short script does not stall
+  on the Approvals page. Host commands, root-enabled containers, enterprise
+  governance requiring human approval, explicit asking consent mode, director
+  mode and a workspace file turning it off keep the approval. The setup wizard
+  asks (defaulting off), and Settings > Protected work area has the switch.
 - **A folder per conversation** (`task_workspace.py`, `[sandbox]
   task_folders`, default on) — an ordinary chat conversation works in
   `<workspace>/tasks/conversation-<id>`, so files left by other tasks are not

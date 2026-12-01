@@ -54,7 +54,12 @@ _TIERS: list[tuple[str, str, int]] = [
     ("anthropic", "claude-opus-4-7",    TIER_PREMIUM),
     # OpenAI
     ("openai",    "gpt-5.4-nano",       TIER_CHEAP),
+    ("openai",    "gpt-5.6-luna",       TIER_CHEAP),
     ("openai",    "gpt-5.4",            TIER_BASE),
+    ("openai",    "gpt-5.6-terra",      TIER_BASE),
+    ("openai",    "gpt-5.5",            TIER_PREMIUM),
+    ("openai",    "gpt-5.6-sol",        TIER_PREMIUM),
+    ("openai",    "gpt-6-astra",        TIER_PREMIUM),
     ("openai",    "gpt-5.4-pro",        TIER_PREMIUM),
     # DeepSeek
     ("deepseek",  "deepseek-v4-flash",  TIER_CHEAP),

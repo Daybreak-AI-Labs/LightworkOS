@@ -2175,13 +2175,14 @@ def _ask_task_folders(cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def _ask_contained_commands(cfg: dict[str, Any]) -> dict[str, Any]:
-    """Commands in a closed container run without asking each time
-    (``[sandbox] contained_commands_without_approval``, maverick.sandbox.
-    contained_commands). On by default, so only "no" is written."""
-    if cfg.get("backend") in ("docker", "gvisor", "podman") and not _q_confirm(
+    """Commands in a closed container may run without asking each time when
+    explicitly enabled (``[sandbox] contained_commands_without_approval``,
+    maverick.sandbox.contained_commands). Off by default, so only "yes" is written."""
+    if cfg.get("backend") in ("docker", "gvisor", "podman") and _q_confirm(
             "  Let agents run commands in the container without asking each time? "
-            "(Its network stays off, and every command is in the audit log.)", default=True):
-        cfg["contained_commands_without_approval"] = False
+            "(Its network stays off, it runs non-root, and every command is in the audit log.)",
+            default=False):
+        cfg["contained_commands_without_approval"] = True
     return cfg
 
 

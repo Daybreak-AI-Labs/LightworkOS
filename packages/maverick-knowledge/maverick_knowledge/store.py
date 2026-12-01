@@ -183,9 +183,12 @@ class SqliteVectorStore:
         # asyncio.to_thread / a worker pool), so allow cross-thread use and
         # serialize access with a lock -- a single sqlite connection is not safe
         # for concurrent use.
-        self._db = sqlite3.connect(str(path), check_same_thread=False)
+        self._db = sqlite3.connect(str(path), timeout=30.0, check_same_thread=False)
         self._lock = threading.Lock()
         self._exact_index: _ExactIndex | None = None
+        if str(path) != ":memory:":
+            self._db.execute("PRAGMA busy_timeout=30000")
+            self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute(
             "CREATE TABLE IF NOT EXISTS chunks ("
             "collection TEXT, id TEXT, text TEXT, vec TEXT, meta TEXT, "

@@ -215,7 +215,7 @@ def create_tenant_select_page_router(templates: Jinja2Templates) -> APIRouter:
     router = APIRouter(tags=["workspace-tenant"])
 
     @router.get(PAGE_PATH, response_class=HTMLResponse, include_in_schema=False)
-    async def workspace_tenant(request: Request) -> HTMLResponse:
+    def workspace_tenant(request: Request) -> HTMLResponse:
         from .auth import require_workspace_picker_access
 
         require_workspace_picker_access(request)

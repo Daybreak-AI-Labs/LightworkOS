@@ -243,10 +243,11 @@ jobs:
         # failure the guarantee exists to prevent.
         #
         # This lived in a docstring and was honoured at 1 of ~93 call sites.
-        # The gate ratchets the pre-existing 50 in audit_contract.baseline.json
-        # (a debt register to shrink, not an exemption list) and fails the
-        # build on any NEW one. It also exits non-zero if it inspects zero
-        # files, so a bad path can never be mistaken for a pass.
+        # The gate ratchets the remaining intentional outbox/fail-closed wrappers
+        # in audit_contract.baseline.json (a debt register to shrink, not an
+        # exemption list) and fails the build on any NEW one. It also exits
+        # non-zero if it inspects zero files, so a bad path can never be mistaken
+        # for a pass.
         run: python -m maverick.audit_contract --ci
       - name: Sunset gate (past-due deprecations must be removed)
         # The deprecation registry (maverick/deprecations.py) records every
@@ -269,16 +270,17 @@ jobs:
       - name: Async route audit (no new event-loop-blocking dashboard routes)
         # A FastAPI `async def` route runs on the single event loop thread
         # that serves every request -- unlike a plain `def` route, which
-        # FastAPI thread-pools automatically. The lock is empty, which makes every detected
-        # zero-await/blocking-call route a CI failure. Runtime regressions
+        # FastAPI thread-pools automatically. Zero `no-await` routes remain;
+        # async_route_audit_grandfathered.json ratchets remaining blocking-store
+        # routes so any NEW blocking async route fails CI. Runtime regressions
         # also verify responsiveness and tenant context during slow storage.
         run: python -m maverick.async_route_audit --ci
       - name: Failure-policy gate (audit-subsystem broad excepts are classified)
         # Requires every broad `except` in maverick/audit/* to declare its
         # failure mode (# failure-policy: fail_closed | fail_soft_with_audit |
         # best_effort) so a silently-swallowed error in the tamper-evident audit
-        # log can't ship unreviewed. Narrowly scoped to audit integrity (not a
-        # codebase-wide except sweep; bugbear stays off). See failure_policy.py.
+        # log can't ship unreviewed. Narrowly scoped to audit integrity (beyond
+        # repo-wide Ruff Bugbear lints). See failure_policy.py.
         run: python -m maverick.failure_policy --ci
       - name: Schema-migration gate (no unreviewed/unsafe world-model migrations)
         # Lints world_model.MIGRATIONS: fails if a migration is malformed or an
@@ -1491,3 +1493,29 @@ jobs:
           docker run --rm maverick:ci mcp --help
           docker run --rm --entrypoint python maverick:ci -c \
             "import maverick_evolve, maverick_knowledge"
+
+  sdks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Test TypeScript plugin SDK
+        working-directory: sdks/plugin-ts
+        run: npm install --no-audit --no-fund && npm test
+      - name: Test consent-native SDK contracts
+        working-directory: sdks/consent-native
+        run: npm test
+      - name: Test Python client SDK
+        run: |
+          python -m pip install --constraint requirements/ci.txt -e ./sdks/python-client pytest httpx
+          # The standalone client does not install the kernel imported by the
+          # repository-wide pytest fixtures.
+          python -m pytest -q --confcutdir=sdks/python-client sdks/python-client/tests

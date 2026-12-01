@@ -1174,3 +1174,27 @@ def test_a_total_under_a_list_that_does_not_add_up_is_named():
     assert answer_issues(lease.replace("Grand total: $267,580.44", "Grand total: $267,580.32")) == []
     monthly = "- Year 1: $4,200.00\n- Year 2: $4,326.00\n- Total over the term: $102,312.00"
     assert answer_issues(monthly) == []
+
+
+def test_non_additive_columns_are_not_flagged_as_mis_summed():
+    table = (
+        "| Channel | Unique Users | Median Latency | Average Rate | Revenue |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        "| Web | 1,200 | 42.50 | 0.12 | $100.00 |\n"
+        "| Mobile | 900 | 38.20 | 0.15 | $200.00 |\n"
+        "| **Total** | **1,650** | **40.10** | **0.13** | **$300.00** |\n"
+    )
+    assert answer_issues(table) == []
+    bad_revenue = table.replace("$300.00", "$350.00")
+    assert answer_issues(bad_revenue) != []
+
+
+def test_drift_issues_ignores_small_non_currency_decimals_but_flags_currency():
+    from maverick.figure_totals import drift_issues
+
+    # Two distinct small non-currency measurements (e.g. latencies in ms) should not false-trigger.
+    assert drift_issues("API p50 was 12.34 ms.", "p95 latency: 12.50 ms") == []
+    # Currency figures under 100 are still checked for drift.
+    assert drift_issues("Total fee is $12.34.", "computed total: 12.50") != []
+    # Larger non-currency figures (>= 100) are still checked for drift.
+    assert drift_issues("Counted 1,647.56 units.", "computed: 1647.38") != []
