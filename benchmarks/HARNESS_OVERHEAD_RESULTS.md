@@ -2,7 +2,7 @@
 
 > **MEASURED:** the governed arm added **no** model calls, tokens, or task steps
 > and returned a byte-identical answer and effect in 36/36 paired instances, at a median measured cost of
-> **28.73 ms per task** for 6 durable evidence
+> **15.84 ms per task** for 6 durable evidence
 > artifacts per task.
 >
 > This is an offline deterministic overhead measurement on one host. It is **not**
@@ -34,8 +34,8 @@ is caused by governance and nothing else.
 ## Run identity
 
 - Suite: `harness-overhead-v1`
-- Started: `2026-11-30T22:52:13.347998+00:00`
-- Git commit: `65cc8d5247d0e96736cf393a6468f698135728d6`
+- Started: `2026-12-01T00:11:05.442694+00:00`
+- Git commit: `b499452caccc3f52d787902c5336981d86a4a3ad`
 - Working tree dirty during run: `false`
 - Paired instances: 36 (36 governed, 36 ungoverned)
 - Model in loop: `false`; network used: `false`
@@ -44,7 +44,7 @@ is caused by governance and nothing else.
 - Shield: installed `true`, backend `builtin_rules`, required `false`
 - Input digest: `39c207563341005fb03304c5b1d0fb2923e940003a7871f36b18806d7be0bd17`
 - Manifest signature: `ed25519` (self-signed run integrity)
-- Signed manifest file SHA-256 (UTF-8/LF): `041b9596220324776040dc2dcda467ca69590b903fc414f2794e1daeb5e08919`
+- Signed manifest file SHA-256 (UTF-8/LF): `b89e79829b0d876b16a3829aa9a2408c5e64a67a2c10cb635aafd1d8f330f0a8`
 - Public evidence: [signed measured manifest](./results/harness-overhead-v1/measured-manifest.json) and [trusted publisher key](./results/harness-overhead-v1/trusted-publisher.pub)
 
 ## Headline: what governance did not cost
@@ -68,19 +68,19 @@ add no model calls.
 
 | Path | Samples | Median | p95 |
 |---|---:|---:|---:|
-| Ungoverned task | 36 | 408.6 µs | 9.71 ms |
-| Governed task | 36 | 31.00 ms | 69.95 ms |
-| Paired governance overhead | 36 | 28.73 ms | 63.91 ms |
+| Ungoverned task | 36 | 319.4 µs | 750.6 µs |
+| Governed task | 36 | 16.46 ms | 29.30 ms |
+| Paired governance overhead | 36 | 15.84 ms | 28.69 ms |
 
-- Median governed/ungoverned wall ratio: 75.8725×
-- Median overhead per durable evidence artifact: 4.79 ms
+- Median governed/ungoverned wall ratio: 51.5318×
+- Median overhead per durable evidence artifact: 2.64 ms
 
 **Read the ratio carefully.** The ungoverned denominator here is pure local
 computation against a stubbed model — microseconds. A large ratio against a
 microsecond baseline is arithmetic, not a finding. The defensible number is the
 absolute overhead in the table above. As a clearly-labelled projection (an
 assumption, not a measurement): if each step of a real task cost 1.0 s of model
-latency, the measured per-task overhead would be 0.8141% of wall time.
+latency, the measured per-task overhead would be 0.4504% of wall time.
 
 ## Evidence produced in exchange
 
@@ -106,8 +106,8 @@ latency, the measured per-task overhead would be 0.8141% of wall time.
 
 | Shape | Instances | Evidence/task | Ungoverned median | Governed median | Overhead median |
 |---|---:|---:|---:|---:|---:|
-| `actuation` | 18 | 8 | 1.23 ms | 39.42 ms | 36.32 ms |
-| `analysis` | 18 | 4 | 26.1 µs | 27.89 ms | 27.86 ms |
+| `actuation` | 18 | 8 | 659.5 µs | 17.27 ms | 16.58 ms |
+| `analysis` | 18 | 4 | 19.6 µs | 10.03 ms | 10.01 ms |
 
 The `actuation` shape ends on a high-risk posting action, so it pays for an
 approval and a PREPARE/COMMIT receipt pair that the read-only `analysis` shape
@@ -130,7 +130,7 @@ would not be zero.
 
 - Audit rows counted by the harness: 171; rows read back off the signed chain: 171
 - Total signed audit events on the chain: 172 (the measured rows plus one chain-initialisation row written before the first task)
-- Audit-chain SHA-256: `a142015249da8ddc4f76c4c4b9652e61e48ebe7828dd8fa06b34d9effdb41091`
+- Audit-chain SHA-256: `f3970d00f442e91b7bdef69b02655f794556ff9ec6b47b3b7844c5401e0b7c0a`
 - Audit chain verified in-run: `true`
 - Lineage chains carrying receipts: 18; verified: 18
 - Injection tripwires fired by the memory guard: 9
@@ -190,5 +190,5 @@ and recorded, never asserted.
 > ungoverned baselines, Lightwork's control plane added no model calls, no tokens,
 > and no task steps (100% of paired instances
 > produced a byte-identical answer and effect), at a median measured cost of
-> 28.73 ms per task, while producing 6 durable
+> 15.84 ms per task, while producing 6 durable
 > evidence artifacts per task. This measures overhead, not capability.
