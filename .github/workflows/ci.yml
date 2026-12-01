@@ -84,7 +84,7 @@ jobs:
         with:
           python-version: "3.12.13"
       - name: Install ruff
-        run: python -m pip install 'ruff==0.17.4'
+        run: python -m pip install 'ruff==0.17.6'
       - name: Lint
         # Also enforces the C901 cyclomatic-complexity ceiling (max 20, see
         # pyproject [tool.ruff.lint.mccabe]). Functions already over it carry
@@ -1293,8 +1293,8 @@ jobs:
           # The channel delivery store's live test imports the channels package.
           pip install -e ./packages/maverick-channels
           pip install \
-            'psycopg==3.3.8' 'psycopg-binary==3.3.8' \
-            'psycopg-pool==3.3.3' 'sqlalchemy==2.0.57'
+            'psycopg==3.3.9' 'psycopg-binary==3.3.9' \
+            'psycopg-pool==3.3.3' 'sqlalchemy==2.0.58'
           pip install pytest pytest-asyncio pytest-timeout
           python -m pip check
           python scripts/verify_constraint_closure.py
