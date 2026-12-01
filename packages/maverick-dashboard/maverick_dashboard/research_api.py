@@ -334,7 +334,7 @@ async def overview(request: Request, response: Response):
 
 
 @page_router.get("/research")
-async def research_page(request: Request, response: Response):
+def research_page(request: Request, response: Response):
     from .app import templates
 
     _, _, context = _binding(request, response)

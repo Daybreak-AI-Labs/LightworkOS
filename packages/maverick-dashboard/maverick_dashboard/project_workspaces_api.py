@@ -146,7 +146,7 @@ async def _call(request, response, operation, *, write=False):
 
 @router.get("/project-workspaces")
 @router.get("/project-workspaces/{project_id}")
-async def page(request: Request, project_id: int | None = None):
+def page(request: Request, project_id: int | None = None):
     from .app import templates
     from .navigation_api import areas_redirect
 

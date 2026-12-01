@@ -227,8 +227,9 @@ def run_load(world_db: Path, *, workers: int = _DEFAULT_WORKERS,
         finally:
             reader.close()
     counted = _metric_total(metrics_text, "lightwork_http_requests_total")
-    integrity = sqlite3.connect(str(world_db)).execute(
-        "PRAGMA integrity_check").fetchone()[0]
+    with contextlib.closing(sqlite3.connect(str(world_db), timeout=30.0)) as _conn:
+        _conn.execute("PRAGMA busy_timeout=30000")
+        integrity = _conn.execute("PRAGMA integrity_check").fetchone()[0]
 
     latencies.sort()
     unique_names = workers * ((requests + 1) // 2)

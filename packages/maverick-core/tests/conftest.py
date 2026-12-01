@@ -15,9 +15,28 @@ import hashlib
 import os
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import pytest
 from maverick.llm import LLMResponse, ToolCall  # noqa: F401 - re-exported for tests
+
+
+@pytest.fixture
+def pricing_date(monkeypatch):
+    """Set the date for pricing lookups without changing other clocks."""
+    from maverick import pricing
+
+    def set_date(as_of: str) -> None:
+        current = datetime.fromisoformat(as_of)
+
+        class PricingClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return current.replace(tzinfo=tz)
+
+        monkeypatch.setattr(pricing, "datetime", PricingClock)
+
+    return set_date
 
 
 @pytest.fixture

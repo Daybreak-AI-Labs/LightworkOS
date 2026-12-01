@@ -50,7 +50,7 @@ def test_unknown_model_cannot_be_billed_at_sonnet_fallback():
     assert b.input_tokens == 0
 
 
-def test_router_selectable_models_bill_at_real_rate_not_fallback():
+def test_router_selectable_models_bill_at_real_rate_not_fallback(pricing_date):
     """Every model the cost-router can SELECT must bill at its canonical
     rate, not the Sonnet $3/$15 fallback.
 
@@ -64,13 +64,17 @@ def test_router_selectable_models_bill_at_real_rate_not_fallback():
     from maverick.cost.router import _PRICING
     from maverick.llm import MODEL_PRICES, MODEL_PRICING_PROVIDER
 
+    # Check the arithmetic as of each rate's published snapshot. The
+    # pricing-provider tests cover refusing expired rates on later dates.
     saw_non_fallback = False
     for _provider, model, _tier, _in, _out in _PRICING:
         assert model in MODEL_PRICES, f"{model} not in canonical MODEL_PRICES"
         pin, pout = MODEL_PRICES[model]
         b = Budget(max_dollars=1e9, max_input_tokens=10_000_000,
                    max_output_tokens=10_000_000)
-        if not MODEL_PRICING_PROVIDER.rates[model].verified:
+        rate = MODEL_PRICING_PROVIDER.rates[model]
+        pricing_date(rate.as_of)
+        if not rate.verified:
             with pytest.raises(UnpricedModelError):
                 b.record_tokens(1_000_000, 1_000_000, model=model)
             assert b.dollars == 0.0

@@ -1405,12 +1405,23 @@ class _ProviderAttemptTracker:
             raise ProviderAccountingUnavailable
 
 
-def _stream_kwargs(provider: str, on_delta) -> dict[str, Any]:
-    """Token streaming is an Anthropic-provider feature (see ``complete``);
-    every other provider gets the buffered call."""
-    if on_delta is not None and provider == "anthropic":
-        return {"on_delta": on_delta}
-    return {}
+def _stream_kwargs(provider: str, on_delta, client: Any = None, method_name: str = "complete_async") -> dict[str, Any]:
+    """Forward ``on_delta`` to any provider client whose completion method accepts it."""
+    if on_delta is None:
+        return {}
+    if client is None:
+        return {"on_delta": on_delta} if provider != "codex_cli" else {}
+    method = getattr(client, method_name, None)
+    if callable(method):
+        import inspect
+
+        try:
+            params = inspect.signature(method).parameters
+            if "on_delta" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                return {"on_delta": on_delta}
+        except (TypeError, ValueError):
+            pass
+    return {"on_delta": on_delta} if provider == "anthropic" else {}
 
 
 def _attempt_delta(on_delta):
@@ -2455,8 +2466,7 @@ class LLM:
             system=system, messages=messages, tools=tools, budget=budget,
             max_tokens=max_tokens, thinking_budget=thinking_budget, model=model_id,
         )
-        if on_delta is not None and provider == "anthropic":
-            kwargs["on_delta"] = on_delta
+        kwargs.update(_stream_kwargs(provider, on_delta, client, "complete"))
         # Per-role effort is an Anthropic-only output_config knob; other
         # providers don't accept it, so only thread it to the anthropic provider.
         if effort and provider == "anthropic":
@@ -2715,7 +2725,7 @@ class LLM:
                     if model_effort:
                         _ekw["effort"] = model_effort
                 _add_tool_choice(_ekw, tool_choice, client, "complete_async", tools)
-                _ekw.update(_stream_kwargs(provider, on_delta))
+                _ekw.update(_stream_kwargs(provider, on_delta, client, "complete_async"))
 
                 async def _call():
                     # Each physical hedge has independent capacity and a receipt.
@@ -2857,7 +2867,7 @@ class LLM:
         provider, model_id = _parse_spec(
             require_model_allowed(model or self.model)
         )
-        if provider != "anthropic":
+        if provider not in ("anthropic", "bedrock", "vertex"):
             return False
         try:
             from .enterprise import assert_provider_allowed

@@ -243,7 +243,7 @@ def _confirm(body: ConfirmIn) -> None:
 
 
 @router.get("/workspace/recovery", response_class=HTMLResponse)
-async def recovery_page(request: Request):
+def recovery_page(request: Request):
     require_global_permission(request, "admin")
     from .app import templates
     try:

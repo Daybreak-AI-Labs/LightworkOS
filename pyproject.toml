@@ -54,7 +54,7 @@ target-version = "py310"
 #   SIM300 yoda conditions; FURB110 a-if-a-else-b -> a or b; FURB167 re.M ->
 #   re.MULTILINE alias spelling; FURB188 manual slice -> str.removeprefix/suffix.
 select = [
-    "E", "F", "W", "I", "UP", "C90", "B", "G", "RSE",
+    "E", "F", "W", "I", "UP", "C90", "B", "G", "RSE", "PGH004",
     "PIE807", "PIE808", "C420", "RUF010", "SIM300", "FURB110", "FURB167", "FURB188",
 ]
 ignore = [
@@ -87,13 +87,24 @@ extend-immutable-calls = [
 max-complexity = 20
 
 [tool.mypy]
-# Start with isolated boundaries whose types are maintained. Imports are not
-# checked transitively until their owning modules join the checked set.
+# Isolated security and contract boundaries whose types are maintained under
+# strict mode. Imports are not checked transitively until their owning modules
+# join the checked set.
 files = [
     "packages/maverick-core/maverick/config_contracts.py",
+    "packages/maverick-core/maverick/egress_guard.py",
     "packages/maverick-core/maverick/fastjson.py",
+    "packages/maverick-core/maverick/figure_totals.py",
+    "packages/maverick-core/maverick/providers/configuration.py",
+    "packages/maverick-core/maverick/safety/unicode_filter.py",
+    "packages/maverick-core/maverick/sandbox/contained_commands.py",
+    "packages/maverick-core/maverick/security_defaults.py",
+    "packages/maverick-core/maverick/sqlite_authority.py",
+    "packages/maverick-core/maverick/sqlite_closing.py",
     "packages/maverick-core/maverick/tool_results.py",
     "packages/maverick-core/maverick/world_model_contracts.py",
+    "packages/maverick-shield/maverick_shield/builtin_rules.py",
+    "packages/maverick-shield/maverick_shield/guard.py",
 ]
 python_version = "3.11"
 strict = true

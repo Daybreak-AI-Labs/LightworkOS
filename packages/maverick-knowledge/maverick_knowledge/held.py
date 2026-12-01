@@ -82,7 +82,9 @@ class HeldDocuments:
                 yield None
                 return
             Path(self._path).parent.mkdir(parents=True, exist_ok=True)
-            with sqlite3.connect(self._path, factory=ClosingConnection) as db:
+            with sqlite3.connect(self._path, timeout=30.0, factory=ClosingConnection) as db:
+                db.execute("PRAGMA busy_timeout=30000")
+                db.execute("PRAGMA journal_mode=WAL")
                 for statement in _SCHEMA:
                     db.execute(statement)
                 yield db

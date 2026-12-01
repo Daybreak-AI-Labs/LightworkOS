@@ -33,6 +33,7 @@ def _database(tenant, *, create=False):
     ensure_private_file(path)
     connection = sqlite3.connect(path, timeout=30)
     try:
+        connection.execute("PRAGMA busy_timeout=30000")
         if not create and connection.execute(
             "SELECT count(*) FROM sqlite_master WHERE type='table' "
             "AND name IN ('runs','calls','plans')"

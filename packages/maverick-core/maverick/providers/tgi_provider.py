@@ -24,7 +24,14 @@ class TGIClient(OpenAIClient):
     PRICE_MODEL_PREFIX = "tgi:"  # self-hosted: unknown ids price $0
     USAGE_REQUIRED = False  # local server may omit usage; $0 -> nothing to enforce
 
-    def __init__(self, api_key: str | None = None, base_url: str | None = None, *, environment=None):
+    def __init__(
+        self,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        *,
+        default_headers: dict[str, str] | None = None,
+        environment=None,
+    ):
         env = os.environ if environment is None else environment
         key = api_key or env.get("TGI_API_KEY") or "tgi-no-auth"
         url = (
@@ -36,4 +43,10 @@ class TGIClient(OpenAIClient):
         # `http://host:8080/v1`.
         if not url.rstrip("/").endswith("/v1"):
             url = url.rstrip("/") + "/v1"
-        super().__init__(api_key=key, base_url=url, allow_openai_env_fallback=False, environment=environment)
+        super().__init__(
+            api_key=key,
+            base_url=url,
+            allow_openai_env_fallback=False,
+            default_headers=default_headers,
+            environment=environment,
+        )

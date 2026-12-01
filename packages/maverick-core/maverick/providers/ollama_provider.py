@@ -17,13 +17,21 @@ class OllamaClient(OpenAIClient):
     PRICE_MODEL_PREFIX = "ollama:"  # self-hosted: unknown ids price $0
     USAGE_REQUIRED = False  # local server may omit usage; $0 -> nothing to enforce
 
-    def __init__(self, api_key: str | None = None, base_url: str | None = None, *, environment=None):
+    def __init__(
+        self,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        *,
+        default_headers: dict[str, str] | None = None,
+        environment=None,
+    ):
         url = (base_url or "http://localhost:11434/v1").rstrip("/")
         if not url.endswith("/v1"):
             url += "/v1"
         super().__init__(
             api_key=api_key or "ollama",  # placeholder; Ollama ignores it
             base_url=url,
+            default_headers=default_headers,
             environment=environment,
         )
 

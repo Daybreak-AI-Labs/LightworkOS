@@ -257,7 +257,10 @@ def select(changed: list[str], root: Path = REPO_ROOT) -> dict:
                 reasons.append(f"{rel} changed")
             continue
         package = _package_of(rel)
-        if package and rel.endswith(".py"):
+        if package and (
+            rel.endswith(".py")
+            or Path(rel).suffix.lower() in {".html", ".js", ".css", ".jinja", ".j2", ".sql", ".json"}
+        ):
             directory, module = package
             own = root / directory / "tests"
             if own.is_dir():

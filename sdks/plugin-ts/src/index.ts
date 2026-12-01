@@ -186,16 +186,21 @@ export interface ServeOptions {
 }
 
 async function writeFrame(output: NodeJS.WritableStream, frame: string): Promise<void> {
-  if (Buffer.byteLength(frame) > MAX_FRAME_BYTES) throw new Error("plugin response frame too large");
+  const payload = frame + "\n";
+  if (Buffer.byteLength(payload) > MAX_FRAME_BYTES) throw new Error("plugin response frame too large");
   // The callback waits for this write, including backpressure. Only one response
   // is outstanding; a slow host cannot cause an unbounded output queue.
   await new Promise<void>((resolve, reject) => {
     const failure = (error: Error): void => { output.off("error", failure); reject(error); };
     output.once("error", failure);
     try {
-      output.write(frame + "\n", (error?: Error | null) => {
-        if (error) reject(error);
-        else { output.off("error", failure); resolve(); }
+      output.write(payload, (error?: Error | null) => {
+        if (error) {
+          reject(error);
+        } else {
+          output.off("error", failure);
+          resolve();
+        }
       });
     } catch (error) {
       output.off("error", failure);

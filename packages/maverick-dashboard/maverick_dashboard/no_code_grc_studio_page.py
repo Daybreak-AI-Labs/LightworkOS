@@ -51,7 +51,7 @@ def create_no_code_grc_studio_page_router(templates: Jinja2Templates) -> APIRout
     router = APIRouter(tags=["no-code-grc-studio-workbench"])
 
     @router.get(PAGE_PATH, response_class=HTMLResponse, include_in_schema=False)
-    async def workbench(request: Request) -> HTMLResponse:
+    def workbench(request: Request) -> HTMLResponse:
         require_permission(request, "view")
         from .module_activation import module_activation_enabled
         _tenant_selected()

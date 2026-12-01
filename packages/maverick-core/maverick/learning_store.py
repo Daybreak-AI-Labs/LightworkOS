@@ -116,6 +116,7 @@ def _sqlite_conn():
     p.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(p, timeout=30.0)
     try:
+        conn.execute("PRAGMA busy_timeout=30000")
         conn.execute("PRAGMA journal_mode=WAL")
         for ddl in _SQLITE_DDL:
             conn.execute(ddl)
