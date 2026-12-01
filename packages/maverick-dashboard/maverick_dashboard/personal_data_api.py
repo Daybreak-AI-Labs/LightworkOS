@@ -26,8 +26,11 @@ def _app():
 def _actor(request):
     auth.require_permission(request, "view")
     principal = auth.caller_principal(request)
-    if not principal or not personal_identity.principal_current(principal):
-        raise HTTPException(403, "Use a named account with current workspace membership for My data.")
+    if not principal:
+        raise HTTPException(403, "Sign in with a named account and choose a workspace to use My data.")
+    if not personal_identity.principal_current(principal):
+        from .access_explanations import membership_required
+        raise membership_required(principal, "My data")
     if not personal_identity.enabled():
         raise HTTPException(403, "My data controls are disabled. Ask your administrator to enable Personal data controls in Settings.")
     return principal
@@ -123,6 +126,10 @@ def _state(request):
 
 @router.get("/my-data")
 def page(request: Request):
+    from .feature_gate import turned_off_page
+    off = turned_off_page(request, "personal_data_controls", kicker="Your account", title="My data")
+    if off is not None:
+        return off
     state = _call(lambda: _state(request), json_response=False)
     return _app().templates.TemplateResponse(request, "personal_data.html", {"personal_data": state},
                                              headers={"Cache-Control": "private, no-store"})
@@ -229,6 +236,15 @@ def _inventory(request):
         stores.append({"name": "Private notification destinations and original outcomes", "state": "unavailable",
                        "action": "The exact owned inventory could not be read; no zero count or erasure is claimed."})
     try:
+        from . import account_profiles
+        stores.append({"name": "Your name and verified email from company sign-in", "state": "available",
+                       "count": int(account_profiles.get(actor) is not None),
+                       "use": "Shows you by name in approvals, settings history and the Activity log, to people who already see your activity there.",
+                       "action": "Download Name and email above or select it below for reviewed deletion. Your next company sign-in records them again while the installation keeps sign-in names."})
+    except Exception:
+        stores.append({"name": "Your name and verified email from company sign-in", "state": "unavailable",
+                       "action": "The record could not be read; no zero count is claimed."})
+    try:
         from maverick.ux_store import shared
         navigation = shared().owned_navigation_inventory(actor)
         stores.append({"name": "Saved dashboard views and pinned tasks", "state": "available", "inventory": navigation,
@@ -252,7 +268,7 @@ def _inventory(request):
         stores.append({"name": "Employee companion history", "state": "available", "count": len(history),
                        "expiry": str(policy["retention_days"]) + " days under administrator policy",
                        "use": "Private owner history; audit metadata only for administrators",
-                       "action": "Clear your history in Employee companion", "href": "/employee-companion"})
+                       "action": "Clear your history in Employee companion", "href": "/companion"})
     except Exception:
         stores.append({"name": "Employee companion history", "state": "unavailable", "action": "Open Employee companion to review its current policy; no zero count is claimed"})
     try:
@@ -407,7 +423,7 @@ def download_records(request: Request, token: str = Query(min_length=1, max_leng
 
 
 class AccountExportIn(ContextIn):
-    store: Literal["model_test_history", "conversation_inbox", "saved_views_and_pins"]
+    store: Literal["model_test_history", "conversation_inbox", "saved_views_and_pins", "account_name"]
 
 
 @router.post("/api/v1/my-data/account-export")

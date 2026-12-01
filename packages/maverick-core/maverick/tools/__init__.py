@@ -829,14 +829,15 @@ class ToolRegistry:
 # Listing a name that isn't registered is harmless -- enable_deferred
 # intersects with the actual registry.
 CORE_TOOL_NAMES = frozenset({
-    # filesystem + execution
-    "read_file", "write_file", "list_dir", "shell", "read_tool_result",
+    # filesystem + execution; deliver_file is how a file reaches the person
+    # (the agent was told to use it and could not see it)
+    "read_file", "write_file", "list_dir", "deliver_file", "shell", "read_tool_result",
     # code editing
     "str_replace_editor", "apply_patch", "ast_edit", "preview_diff",
     # repo understanding
     "repo_map", "dep_graph",
     # interaction + attachments
-    "ask_user", "request_decision", "list_attachments", "read_attachment",
+    "ask_user", "request_decision", "propose_schedule", "list_attachments", "read_attachment",
     # web / docs / media basics
     "http_fetch", "web_search", "read_pdf", "view_image",
     # memory + run introspection
@@ -881,6 +882,12 @@ ROLE_TOOL_OVERLAYS["revisor"] = ROLE_TOOL_OVERLAYS["coder"]
 _CODE_EDIT_TOOLS = frozenset({"apply_patch", "ast_edit", "preview_diff", "repo_map", "dep_graph"})
 _NON_CODE_ROLES = frozenset({"worker", "researcher", "writer", "analyst", "summarizer",
                              "verifier", "translator", "vision", "skill_distiller"})
+# Roles that only produce prose are not shown the code-running tools up front.
+# Offered them, a writer drafted a welcome note inside a Python script: a
+# high-risk approval for pure writing. They stay discoverable via find_tools,
+# and the capability, approval and budget checks still govern every call.
+_PROSE_ROLES = frozenset({"writer", "summarizer", "translator"})
+_RUN_CODE_TOOLS = frozenset({"shell", "code_exec"})
 
 
 def core_tool_names(role: str, *, extra=()) -> frozenset[str]:
@@ -893,6 +900,8 @@ def core_tool_names(role: str, *, extra=()) -> frozenset[str]:
     names = set(CORE_TOOL_NAMES) | ROLE_TOOL_OVERLAYS.get(role, frozenset())
     if role in _NON_CODE_ROLES:
         names -= _CODE_EDIT_TOOLS
+    if role in _PROSE_ROLES:
+        names -= _RUN_CODE_TOOLS
     names.update(str(t).strip() for t in (extra or ()) if str(t).strip())
     return frozenset(names)
 
@@ -1108,7 +1117,7 @@ def base_registry(
     """
     from .ask_user import ask_user
     from .attachments import list_attachments_tool, read_attachment_tool
-    from .fs import list_dir, read_file, write_file
+    from .fs import deliver_file, list_dir, read_file, write_file
     from .repo_map import repo_map
     from .request_decision import request_decision
     from .shell import shell
@@ -1125,7 +1134,8 @@ def base_registry(
     # A remote workspace path would refer to an unrelated host directory.
     has_local_workdir = workdir_is_local(sandbox)
     _register_local_workspace_tool(reg, sandbox, read_file, has_local_workdir)
-    _register_local_workspace_tool(reg, sandbox, lambda sb: write_file(sb, goal_id=goal_id), has_local_workdir)
+    _register_local_workspace_tool(
+        reg, sandbox, lambda sb: write_file(sb, goal_id=goal_id, world=world), has_local_workdir)
     _register_local_workspace_tool(reg, sandbox, list_dir, has_local_workdir)
     reg.register(shell(sandbox))
     reg.register(ask_user(world, goal_id=goal_id))
@@ -1133,12 +1143,17 @@ def base_registry(
     from ..tool_result_artifacts import read_tool_result
 
     reg.register(read_tool_result(goal_id=goal_id, principal=principal or None))
-    reg.register(read_attachment_tool(world, goal_id))
+    reg.register(read_attachment_tool(world, goal_id, sandbox=sandbox))
     _register_local_workspace_tool(reg, sandbox, repo_map, has_local_workdir)
     _register_local_workspace_tool(
-        reg, sandbox, lambda sb: str_replace_editor(sb, goal_id=goal_id), has_local_workdir)
+        reg, sandbox, lambda sb: str_replace_editor(sb, goal_id=goal_id, world=world), has_local_workdir)
     # After the first ten core tools, whose order limited provider catalogs rely on.
     reg.register(request_decision(world, goal_id=goal_id))
+    from .propose_schedule import propose_schedule
+
+    reg.register(propose_schedule(world, goal_id=goal_id))
+    _register_local_workspace_tool(
+        reg, sandbox, lambda sb: deliver_file(sb, goal_id, world), has_local_workdir)
     # Governed session kernel. Registered ONLY when the operator has turned
     # it on: an unregistered tool costs no catalog tokens and cannot be
     # called, so the default deployment is unchanged.
@@ -1385,9 +1400,10 @@ def base_registry(
     reg.register(http_fetch())
     from .control_tools import find_controls_tool
     reg.register(find_controls_tool())
-    _register_local_workspace_tool(reg, sandbox, read_pdf, has_local_workdir)
+    _register_local_workspace_tool(
+        reg, sandbox, lambda sb: read_pdf(sb, world=world, goal_id=goal_id), has_local_workdir)
     if has_local_workdir:
-        reg.register(view_image(sandbox, budget=budget))
+        reg.register(view_image(sandbox, budget=budget, world=world, goal_id=goal_id))
         reg.register(view_video(sandbox, budget=budget))
     _register_local_workspace_tool(reg, sandbox, dep_graph, has_local_workdir)
     _register_local_workspace_tool(reg, sandbox, ast_edit, has_local_workdir)

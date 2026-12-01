@@ -1,0 +1,24 @@
+{% if show_personal_notifications %}
+<a class="iconbtn iconbtn--notifications personal-notification-link" id="personal-notification-link" href="/notifications"
+   data-enabled="{{ 'true' if personal_notifications_enabled else 'false' }}"
+   aria-label="Your notifications" title="Your notifications">
+  <svg viewBox="0 0 16 16" aria-hidden="true"><use href="#i-bell"></use></svg>
+  <span class="notification-count" id="personal-notification-count" aria-hidden="true" hidden></span>
+</a>
+{% endif %}
+{% from "_copilot.html" import copilot_launcher with context %}
+{{ copilot_launcher('Open Copilot for this conversation' if request and request.url.path.startswith('/chat/goal/') else 'Open Lightwork Copilot') }}
+{% if can_halt %}
+<a href="#" id="halt-pill" class="halt-pill" role="button" data-can-halt="true" aria-label="{{ ut('Emergency stop: stop or resume work') }}" lang="{{ ul('Emergency stop: stop or resume work') }}">
+  <svg class="shell-stop-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.7 2.5h4.6l3.2 3.2v4.6l-3.2 3.2H5.7l-3.2-3.2V5.7z"/><rect x="6" y="6" width="4" height="4" rx=".6"/></svg>
+  <span class="dot" aria-hidden="true"></span><span id="halt-label">{{ ui('checking') }}</span>
+</a>
+{% else %}
+<span id="halt-pill" class="halt-pill" data-can-halt="false" aria-disabled="true" title="{{ ut('You do not have permission to stop or resume this work.') }}">
+  <svg class="shell-stop-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.7 2.5h4.6l3.2 3.2v4.6l-3.2 3.2H5.7l-3.2-3.2V5.7z"/><rect x="6" y="6" width="4" height="4" rx=".6"/></svg>
+  <span class="dot" aria-hidden="true"></span>
+  <span class="sr-only" lang="{{ ul('Emergency stop status. Halt permission is required to change it.') }}">{{ ut('Emergency stop status. Halt permission is required to change it.') }}</span>
+  <span id="halt-label">{{ ui('checking') }}</span>
+</span>
+{% endif %}
+{% include "_topbar_utilities.html" %}

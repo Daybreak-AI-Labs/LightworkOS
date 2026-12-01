@@ -67,7 +67,7 @@ test('record search uses the actual API and keyboard opens the exact task at pho
 
 test('display preferences and keyboard dismissal remain usable in a short high-contrast viewport',async({page},info)=>{
   await page.setViewportSize({width:375,height:480});await page.goto('/goals');
-  await page.locator('#prefs-menu > summary').click();await fits(page);
+  await page.locator('#shell-more > summary').click();await page.locator('#prefs-menu > summary').click();await fits(page);
   // Appearance saves in place: preserve the document and unfinished work.
   await page.evaluate(() => { window.__appearanceDocument = 'same-document'; });
   const locationBefore = page.url();
@@ -82,7 +82,7 @@ test('display preferences and keyboard dismissal remain usable in a short high-c
   await page.reload();
   await expect(page.locator('body')).toHaveClass(/theme-hicontrast/);
   await expect(page.locator('body')).toHaveClass(/font-dyslexic/);
-  await page.locator('#prefs-menu > summary').click();await page.keyboard.press('Escape');
+  await page.locator('#shell-more > summary').click();await page.locator('#prefs-menu > summary').click();await page.keyboard.press('Escape');
   await expect(page.locator('#prefs-menu')).not.toHaveAttribute('open','');await expect(page.locator('#prefs-menu > summary')).toBeFocused();
   await expect(page.locator('#navfinder-dialog')).toHaveAttribute('data-navfinder-ready','true');
   await page.keyboard.press('Control+k');await expect(page.locator('#navfinder-input')).toBeFocused();

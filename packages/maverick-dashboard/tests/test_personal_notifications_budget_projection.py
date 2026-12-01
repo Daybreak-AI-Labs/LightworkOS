@@ -1,7 +1,7 @@
 """Budget warnings join, rather than replace, the personal source projection."""
 from types import SimpleNamespace
 
-from maverick import budget_guidance
+from maverick import budget_guidance, decision_requests
 from maverick_dashboard import personal_notifications_api as api
 
 
@@ -14,9 +14,10 @@ def test_budget_sources_preserve_current_owned_task_sources(monkeypatch):
                "title": "Budget needs attention", "label": "Monthly cap approaching",
                "href": "/budget", "goal_id": None, "project_id": None}
     monkeypatch.setattr(api, "_app", lambda: SimpleNamespace(_world=lambda: world))
-    monkeypatch.setattr(api.auth, "can_access_goal", lambda *_: True)
+    monkeypatch.setattr(api.auth, "can_access_goal", lambda *_, **_kw: True)
     monkeypatch.setattr(api.auth, "has_permission", lambda *_: False)
     monkeypatch.setattr(api.auth, "caller_suites", lambda *_: None)
+    monkeypatch.setattr(decision_requests, "list_open", lambda *_args, **_kw: [])
     observed = []
     monkeypatch.setattr(budget_guidance, "warning_sources", lambda actor: observed.append(actor) or [warning])
     sources, tasks, _, _ = api._projection(object(), "user:alice")
@@ -32,6 +33,7 @@ def test_spending_limit_alerts_reach_administrators_and_the_person(monkeypatch):
                             pending_approvals=list)
     monkeypatch.setattr(api, "_app", lambda: SimpleNamespace(_world=lambda: world))
     monkeypatch.setattr(api.auth, "caller_suites", lambda *_: None)
+    monkeypatch.setattr(decision_requests, "list_open", lambda *_args, **_kw: [])
     monkeypatch.setattr(budget_guidance, "warning_sources", lambda actor: [])
     seen = []
 

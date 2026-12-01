@@ -71,7 +71,9 @@ test('owner shares an exact captured result and assigned colleague reviews it wi
     await review.goto('/project-reviews#packet='+packet.id);await expect(review.locator('#pr-result')).toContainText('Synthetic captured deliverable');
     await review.locator('#pr-action').selectOption('approve');await review.locator('#pr-response-note').fill('Synthetic colleague reviewed the captured result and limitations.');
     // Native leave-page protection must retain the actual unfinished note.
-    review.removeAllListeners('dialog');const leaving=review.waitForEvent('dialog');const navigation=review.locator('a[href="/"]').first().click({noWaitAfter:true});
+    await review.getByRole('button',{name:'Toggle sidebar'}).click();
+    review.removeAllListeners('dialog');const leaving=review.waitForEvent('dialog');
+    const navigation=review.locator('#sidebar').getByRole('link',{name:'New task',exact:true}).click({noWaitAfter:true});
     const warning=await leaving;expect(warning.type()).toBe('beforeunload');await warning.dismiss();await navigation;await expect(review).toHaveURL(/\/project-reviews#packet=/);
     review.on('dialog',dialog=>dialog.accept());await expect(review.locator('#pr-response-note')).toHaveValue('Synthetic colleague reviewed the captured result and limitations.');
     // Another permitted actor changes the packet while this comment is dirty.

@@ -62,7 +62,7 @@ def test_named_page_surfaces_delegate_material_to_shared_css() -> None:
 def test_copilot_foregrounds_and_transparency_fallbacks_are_theme_safe() -> None:
     shared = CSS.read_text(encoding="utf-8")
 
-    assert "color: var(--brand-fg)" in _rule(shared, ".mv-copilot__fab")
+    assert "color: var(--text)" in _rule(shared, ".iconbtn")
     assert "color: var(--brand-fg)" in _rule(shared, ".mv-copilot__msg--user")
     assert "body.theme-hicontrast .mv-copilot" in shared
     assert "@media (prefers-reduced-transparency: reduce)" in shared
@@ -245,8 +245,8 @@ def test_the_solid_default_reuses_the_reduced_transparency_material() -> None:
 
 
 def test_page_panes_lose_their_own_blur_without_glass_effects() -> None:
-    """Pages that style their own glass panes (task rows, the Settings index,
-    Agent Factory cards...) declare blur locally; one shared rule turns it off
+    """Pages that style their own glass panes (the Settings index and
+    Agent Factory cards) declare blur locally; one shared rule turns it off
     outside Glass effects, in high contrast and for reduced transparency."""
     rules = _style_rules(CSS.read_text(encoding="utf-8"))
     guards = [(c, s, dict(d)) for c, s, d in rules
@@ -258,5 +258,15 @@ def test_page_panes_lose_their_own_blur_without_glass_effects() -> None:
     for _context, _sels, declarations in guards:
         assert declarations["backdrop-filter"] == "none !important"
         assert declarations["-webkit-backdrop-filter"] == "none !important"
-    goals = (TEMPLATES / "goals.html").read_text(encoding="utf-8")
-    assert "backdrop-filter: blur(12px)" in goals  # the page-local pane the guard covers
+    assert ".settings-index { backdrop-filter:" in CSS.read_text(encoding="utf-8")
+
+
+def test_copilot_launcher_lives_in_the_shared_shell_without_reserved_bottom_space():
+    shared = CSS.read_text(encoding="utf-8")
+    assert ".mv-copilot__fab" not in shared
+    actions = (TEMPLATES / "_shell_actions.html").read_text(encoding="utf-8")
+    assert 'import copilot_launcher with context' in actions
+    for name in ("base.html", "chat_base.html"):
+        shell = (TEMPLATES / name).read_text(encoding="utf-8")
+        header = shell.split('<header ', 1)[1].split("</header>", 1)[0]
+        assert '_shell_actions.html' in header

@@ -7,10 +7,11 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
+from test_support.element_text import element_attributes, element_texts
+
 TEMPLATES = pathlib.Path(__file__).resolve().parents[1] / "maverick_dashboard" / "templates"
 
-# The top routes: each puts its main action in the header and keeps at most one
-# primary button in the server-rendered view.
+# The top routes keep at most one primary action in the server-rendered view.
 TOP_ROUTES = ["/goals", "/approvals", "/deliverables", "/workflows", "/agents", "/workforce",
               "/users", "/spending-limits", "/settings", "/privacy", "/security"]
 
@@ -35,15 +36,22 @@ def _view(html: str) -> str:
 
 
 @pytest.mark.parametrize("path", TOP_ROUTES)
-def test_top_routes_keep_one_primary_and_it_lives_in_the_header(client, path):
+def test_top_routes_keep_one_primary_in_its_action_area(client, path):
     page = client.get(path)
     assert page.status_code == 200, path
     view = _view(page.text)
-    primaries = re.findall(r'class="btn btn--primary"', view)
+    # Each module gate offers its own scoped recovery action when that module is off.
+    primaries = [attrs for tag in ("a", "button") for attrs in element_attributes(view, tag)
+                 if "btn--primary" in attrs.get("class", "").split() and "mg-on" not in attrs.get("class", "").split()]
     assert len(primaries) <= 1, (path, len(primaries))
     if primaries:
-        actions = re.search(r'<div class="hero-actions">(.*?)</div>', view, re.DOTALL)
-        assert actions and "btn--primary" in actions.group(1), path
+        if path == "/settings":
+            form = re.search(r'<form\b[^>]*class="settings-appearance-form"[^>]*>(.*?)</form>', view, re.DOTALL)
+            assert form and primaries[0]["type"] == "submit"
+            assert element_texts(form.group(1), "button", primaries[0]) == ["Save appearance"]
+        else:
+            actions = re.search(r'<div class="hero-actions">(.*?)</div>', view, re.DOTALL)
+            assert actions and "btn--primary" in actions.group(1), path
 
 
 @pytest.mark.parametrize("path", ["/security", "/privacy", "/settings"])

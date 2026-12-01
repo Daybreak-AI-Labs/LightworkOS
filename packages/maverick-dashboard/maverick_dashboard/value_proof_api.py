@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from .auth import caller_principal, has_permission, require_permission
+from .plain_labels import specialist_names
 
 router = APIRouter(prefix="/value-proof", tags=["value-proof"])
 
@@ -87,6 +88,25 @@ def _words(value: Any) -> str:
     return text[:1].upper() + text[1:200]
 
 
+def _task_kind(key: Any, names: dict[str, str]) -> str:
+    """A repeated-task group in words.
+
+    Groups are keyed ``specialist:first-word`` (or the first word alone), so
+    ``proc_p2p_exceptions:sample:`` reads "P2P Exception Clerk · tasks that
+    start “Sample”" instead of the key.
+    """
+    text = str(key or "")
+    head, _, rest = text.partition(":")
+    if rest or head in names:
+        who = names.get(head) or _words(head)
+        verb = rest
+    else:
+        who, verb = "", text
+    verb = verb.strip(" .,:;!?\"'()[]")
+    start = f"tasks that start “{verb[:1].upper() + verb[1:80]}”" if verb else "tasks"
+    return f"{who} · {start}" if who else start[:1].upper() + start[1:]
+
+
 @router.get("/access")
 async def access(request: Request) -> dict:
     """Which controls to show: the routes still enforce every check."""
@@ -103,8 +123,10 @@ async def compounding(request: Request, window: int = 5) -> dict:
     _pick(window, (3, 5, 10))
     world = _world()
     reps = await run_in_threadpool(lambda: report_from_world(world, window=window))
+    names = await run_in_threadpool(
+        lambda: specialist_names(str(r.task_class).partition(":")[0] for r in reps[:50]))
     return {"task_types": [
-        {"name": _words(r.task_class), "runs": int(r.runs),
+        {"name": _task_kind(r.task_class, names), "runs": int(r.runs),
          "cost_change_pct": float(r.cost_delta_pct),
          "success_change": round(float(r.success_delta), 4),
          "improving": bool(r.improving)}
@@ -198,6 +220,24 @@ async def record_stats(request: Request) -> dict:
 
 # ---- spend ----------------------------------------------------------------
 
+_ENDED = {"done": "Finished", "completed": "Finished", "cancelled": "Stopped",
+          "pending": "Still running", "active": "Still running", "running": "Still running"}
+_STOPPED_AT = {"time_limit": "Stopped at its time limit", "spending_limit": "Stopped at its spending limit"}
+
+
+def _ended(world, row) -> str:
+    """How a costly task ended, in the words the task page uses."""
+    status = row.get("status")
+    if row.get("failed") and status != "blocked" or status in ("failed", "error"):
+        return "Failed"
+    if status == "blocked":
+        from maverick.stop_reasons import stop_payload
+        goal = world.get_goal(int(row["goal_id"]))
+        kind = (stop_payload("blocked", goal.result if goal else None) or {}).get("kind")
+        return _STOPPED_AT.get(kind, "Stopped before finishing")
+    return _ENDED.get(status, "Failed" if row.get("failed") else "Finished")
+
+
 @router.get("/cost-retro")
 async def cost_retro(request: Request, top: int = 10) -> dict:
     require_permission(request, "audit")
@@ -209,7 +249,8 @@ async def cost_retro(request: Request, top: int = 10) -> dict:
         "total": float(rep["total_spend"]), "tasks": int(rep["priced_goals"]),
         "failed_spend": float(rep["failed_spend"]), "failed_share": float(rep["failed_share"]),
         "costliest": [{"task": int(r["goal_id"]), "title": str(r.get("title") or "")[:200],
-                       "cost": float(r["cost"]), "failed": bool(r["failed"])}
+                       "cost": float(r["cost"]), "failed": bool(r["failed"]),
+                       "result": _ended(world, r)}
                       for r in rep["top_goals"][:top]],
         "advice": [str(o)[:300] for o in rep["observations"][:10]],
     }

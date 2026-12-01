@@ -96,28 +96,36 @@ def get_provider_client(
                             default_headers=default_headers, **extra)
     if canon == "openrouter":
         from .openrouter_provider import OpenRouterClient
-        return OpenRouterClient(api_key=api_key, base_url=base_url, **extra)
+        return OpenRouterClient(api_key=api_key, base_url=base_url,
+                                default_headers=default_headers, **extra)
     if canon == "ollama":
         from .ollama_provider import OllamaClient
-        return OllamaClient(api_key=api_key, base_url=base_url, **extra)
+        return OllamaClient(api_key=api_key, base_url=base_url,
+                            default_headers=default_headers, **extra)
     if canon == "gemini":
         from .gemini_provider import GeminiClient
-        return GeminiClient(api_key=api_key, base_url=base_url, **extra)
+        return GeminiClient(api_key=api_key, base_url=base_url,
+                            default_headers=default_headers, **extra)
     if canon == "moonshot":
         from .moonshot_provider import MoonshotClient
-        return MoonshotClient(api_key=api_key, base_url=base_url, **extra)
+        return MoonshotClient(api_key=api_key, base_url=base_url,
+                              default_headers=default_headers, **extra)
     if canon == "deepseek":
         from .deepseek_provider import DeepSeekClient
-        return DeepSeekClient(api_key=api_key, base_url=base_url, **extra)
+        return DeepSeekClient(api_key=api_key, base_url=base_url,
+                              default_headers=default_headers, **extra)
     if canon == "xai":
         from .xai_provider import XaiClient
-        return XaiClient(api_key=api_key, base_url=base_url, **extra)
+        return XaiClient(api_key=api_key, base_url=base_url,
+                         default_headers=default_headers, **extra)
     if canon == "tgi":
         from .tgi_provider import TGIClient
-        return TGIClient(api_key=api_key, base_url=base_url, **extra)
+        return TGIClient(api_key=api_key, base_url=base_url,
+                         default_headers=default_headers, **extra)
     if canon == "vllm":
         from .vllm_provider import VLLMClient
-        return VLLMClient(api_key=api_key, base_url=base_url, **extra)
+        return VLLMClient(api_key=api_key, base_url=base_url,
+                          default_headers=default_headers, **extra)
     if canon == "azure":
         from .azure_openai_provider import AzureOpenAIClient
         return AzureOpenAIClient(
@@ -147,7 +155,8 @@ def get_provider_client(
         )
     if canon == "openai_compatible":
         from .openai_compatible_provider import OpenAICompatibleClient
-        return OpenAICompatibleClient(api_key=api_key, base_url=base_url, **extra)
+        return OpenAICompatibleClient(api_key=api_key, base_url=base_url,
+                                      default_headers=default_headers, **extra)
     if canon == "codex_cli":
         from .codex_cli_provider import CodexCLIClient
         if provider_options is not None:

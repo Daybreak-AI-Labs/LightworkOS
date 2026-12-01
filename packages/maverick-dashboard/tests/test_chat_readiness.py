@@ -13,6 +13,8 @@ from maverick.world_model import WorldModel
 from maverick_dashboard import api
 from maverick_dashboard import app as dashboard
 
+from test_support.element_text import element_attributes, element_texts
+
 
 @pytest.fixture
 def chat(monkeypatch, tmp_path):
@@ -61,7 +63,7 @@ def test_recents_exposes_current_state_without_guessing_why_a_chat_is_paused(cha
     assert not world.open_questions(ids["blocked"])
     sidebar = client.get("/chat").text.split('id="content"')[0]
     rows = dict(re.findall(
-        r'<li><a\b[^>]*data-conversation-root="(\d+)"[^>]*>.*?</a>(.*?)</li>',
+        r'<li>\s*<a\b[^>]*data-conversation-root="(\d+)"[^>]*>.*?</a>(.*?)</li>',
         sidebar, re.DOTALL,
     ))
     for status, label in (("pending", "Queued"), ("running", "Working"),
@@ -70,7 +72,8 @@ def test_recents_exposes_current_state_without_guessing_why_a_chat_is_paused(cha
         row = rows[str(ids[status])]
         assert f'id="chat-status-{ids[status]}"' in row
         assert f'>{label}</span>' in row
-        assert f'aria-describedby="chat-status-{ids[status]}"' in sidebar
+        link, = element_attributes(sidebar, "a", {"data-conversation-root": str(ids[status])})
+        assert f"chat-status-{ids[status]}" in link["aria-describedby"].split()
     assert "Needs your answer" not in rows[str(ids["blocked"])]
 
 
@@ -90,13 +93,11 @@ def test_recents_reopens_latest_actual_turn_and_keeps_old_work_link(chat):
     assert "Budget BUDGET-ALPHA-731" in reopened.text
     assert "Original assistant answer" in reopened.text
     assert "Revise that report." in reopened.text and "Latest assistant answer" in reopened.text
-    earlier_answer = re.search(
-        rf'<a\b[^>]*href="/chat/goal/{root}"[^>]*>(.*?)</a>',
-        reopened.text,
-        re.DOTALL,
-    )
-    assert earlier_answer is not None
-    assert "Open answer" in re.sub(r"<[^>]+>", "", earlier_answer.group(1))
+    saved_answer = next(turn for turn in ChatThreads(world).selected_turns(root)
+                        if turn.role == "assistant" and turn.content == "Original assistant answer")
+    target = f"/chat/goal/{root}?turn={saved_answer.id}#turn-{saved_answer.id}"
+    assert element_texts(reopened.text, "a", {"href": target}) == ["Open answer"]
+    assert client.get(target).status_code == 200
     old = client.get(f"/chat/goal/{root}")
     assert "Original assistant answer" in old.text
     assert "Latest assistant answer" not in old.text

@@ -11,9 +11,9 @@ const FDCore = require(path.join(templates, "flow_designer_core.js"));
 const FDSchedule = require(path.join(templates, "flow_designer_schedule.js"));
 
 async function receiveTemplateFixture(draft, existing = {}, serverContext = "ctx") {
-  const details = { open: false }, title = { value: existing.title || "" };
+  const details = { tagName: "DETAILS", open: false }, title = { value: existing.title || "" };
   const references = {value:"[]"};
-  const description = { value: existing.description || "", closest: () => details };
+  const description = { value: existing.description || "", parentElement: details };
   const notice = { hidden: true }, storage = new Map([["lightwork:template-draft:v1", JSON.stringify(draft)]]);
   let submits = 0;
   const form = { querySelector: selector => selector.includes("connection_references") ? references : selector.includes('name="title"') ? title : description, submit() { submits++; } };
@@ -25,6 +25,7 @@ async function receiveTemplateFixture(draft, existing = {}, serverContext = "ctx
   // Only the page's copy helpers; the composer's own resize/Enter wiring that
   // follows them is not part of the template handoff.
   const helpers = source.indexOf("  function chatCopy(");
+  vm.runInNewContext(fs.readFileSync(path.join(templates, "../static/lightwork-chat-input.js"), "utf8"), context);
   vm.runInNewContext(source.slice(helpers, source.indexOf("  (function () {", helpers)), context);
   const start = source.indexOf("  (async function receiveTemplateDraft()");
   await vm.runInNewContext(source.slice(start, source.indexOf("  })();", start) + 7), context);
@@ -314,7 +315,8 @@ test("collapsed chat progress does not repeat raw work-log content and retains e
   const raw = '{"tool":"internal_connector","params":{"query":"example"}}';
   const events = { children: [{ dataset: { kind: "observation" }, textContent: raw }] };
   const activity = { open: false }, status = { textContent: "active" };
-  const now = {}, meta = {}, spin = { style: {} };
+  Object.defineProperty(events, "lastElementChild", {get() { return this.children.at(-1); }});
+  const now = {classList: {toggle() {}}}, meta = {}, spin = {};
   const fields = { "work-activity": activity, events, status, "work-now": now, "work-meta": meta, "work-spin": spin };
   const observers = new Map();
   class MutationObserver {
@@ -322,7 +324,7 @@ test("collapsed chat progress does not repeat raw work-log content and retains e
     observe(target) { observers.set(target, this.callback); }
   }
   const source = readTemplate("chat_goal.html");
-  const start = source.indexOf("    (function () {", source.indexOf('// "Show work" strip'));
+  const start = source.indexOf("    (function () {", source.indexOf('// The work activity strip'));
   const end = source.indexOf("    })();", start) + "    })();".length;
   const context = { MutationObserver, window: {}, document: { getElementById: id => fields[id] } };
   vm.runInNewContext(source.slice(source.indexOf('    function cgText('), source.indexOf('    // Plain-language failure text')), context);
@@ -334,10 +336,12 @@ test("collapsed chat progress does not repeat raw work-log content and retains e
   events.children.push({ dataset: { kind: "error" }, textContent: "Detailed failure" });
   observers.get(events)();
   assert.match(now.textContent, /issue|attention/i);
+  activity.open = true;
   status.textContent = "failed";
   observers.get(status)();
-  assert.equal(meta.textContent, "Failed");  // shown as a plain word
-  assert.equal(spin.style.display, "none");
+  assert.equal(now.textContent, "Work history");
+  assert.equal(spin.hidden, true);
+  assert.equal(activity.open, true);
 });
 
 test("a refused chat follow-up shows the server's plain sentence and never raw validation text", () => {

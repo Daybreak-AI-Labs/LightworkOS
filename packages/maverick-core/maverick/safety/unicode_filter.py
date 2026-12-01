@@ -110,6 +110,53 @@ def normalize(text: str, *, nfkc: bool = True) -> UnicodeScanResult:
     return UnicodeScanResult("".join(cleaned_chars), removed, cats_seen)
 
 
+# Separators in the same ranges that are ordinary typography, not smuggling:
+# kept as the space or line break they stand for.
+_READABLE_SEPARATORS = {0x2028: "\n", 0x2029: "\n\n", 0x202F: " "}
+
+
+def _smuggling_invisible(cp: int) -> bool:
+    """Bidi overrides/isolates (Trojan Source) and Unicode tag-block chars."""
+    return (0x202A <= cp <= 0x202E or 0x2066 <= cp <= 0x2069
+            or _TAG_BLOCK_START <= cp <= _TAG_BLOCK_END)
+
+
+def has_smuggling_unicode(text: str) -> bool:
+    """True when ``text`` contains Trojan Source bidi overrides/isolates or
+    Unicode tag-block characters (excluding ordinary LRM/RLM/ALM marks)."""
+    return bool(text) and any(_smuggling_invisible(ord(ch)) for ch in text)
+
+
+def _invisible(cp: int) -> bool:
+    return (0x200B <= cp <= 0x200F or 0x2060 <= cp <= 0x206F
+            or cp in (0xFEFF, 0x061C) or _smuggling_invisible(cp))
+
+
+def clean_invisible(text: str, *, preserve_smuggling: bool = False) -> str:
+    """``text`` with invisible and direction-control characters removed and
+    Unicode line/narrow-space separators turned into plain ones.
+
+    Used on tool output before Shield screens it. Web pages routinely contain
+    benign characters (a narrow no-break space in a price, a joiner inside an
+    emoji, a direction mark around Arabic), and the screening rule for them
+    withheld whole pages. With ``preserve_smuggling=True``, adversarial
+    bidi-override/isolate controls (U+202A..202E, U+2066..2069) and Unicode
+    tag-block characters (U+E0000..E007F) are left intact for Shield to detect,
+    block, audit, and quarantine; callers can then strip any remainder if
+    Shield allowed the output under a looser threshold. Returns ``text``
+    itself when there is nothing to clean."""
+    def _strip(cp: int) -> bool:
+        if cp in _READABLE_SEPARATORS:
+            return True
+        if preserve_smuggling and _smuggling_invisible(cp):
+            return False
+        return _invisible(cp)
+
+    if not text or not any(_strip(ord(ch)) for ch in text):
+        return text
+    return "".join(_READABLE_SEPARATORS.get(ord(ch), "") if _strip(ord(ch)) else ch for ch in text)
+
+
 def has_dangerous_unicode(text: str) -> bool:
     """Quick boolean check; doesn't allocate the cleaned string."""
     if not text:
@@ -130,7 +177,7 @@ def has_dangerous_unicode(text: str) -> bool:
 # functions above are used unchanged, so behaviour is identical either way --
 # the native module is a drop-in accelerator, never a new dependency.
 try:  # pragma: no cover - import guard
-    import maverick_native as _native
+    import maverick_native as _native  # type: ignore[import-not-found]
 except Exception:  # pragma: no cover
     _native = None
 
@@ -147,7 +194,7 @@ if _native is not None:  # pragma: no cover - active only when the wheel is buil
 
     def has_dangerous_unicode(text: str) -> bool:  # noqa: F811
         try:
-            return _native.has_dangerous_unicode(text)
+            return bool(_native.has_dangerous_unicode(text))
         except Exception:
             return _has_dangerous_unicode_py(text)
 

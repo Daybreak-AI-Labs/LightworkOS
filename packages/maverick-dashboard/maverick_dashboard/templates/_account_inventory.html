@@ -1,9 +1,20 @@
 <section class="panel" aria-labelledby="account-inventory-title">
-  <h2 id="account-inventory-title">All connected accounts</h2>
-  <p class="muted">Accounts from Connections and Automations appear together here. Their permissions remain separate; choose the existing account's repair link before setting up another one.</p>
-  <p id="account-inventory-status" role="status" aria-live="polite">Loading accounts.</p>
-  <button class="btn btn--ghost" type="button" id="account-inventory-refresh">Refresh account inventory</button>
+  <div class="account-inventory-heading">
+    <h2 id="account-inventory-title">Connected accounts</h2>
+    <button class="btn btn--ghost" type="button" id="account-inventory-refresh" aria-label="Refresh accounts">Refresh</button>
+  </div>
+  <p class="muted" id="account-inventory-status" role="status" aria-live="polite">Loading accounts.</p>
   <ul id="account-inventory-list" class="cx__list"></ul>
   <details id="account-qualification"><summary>Provider and platform qualification</summary><p id="account-qualification-status" role="status"></p><ul id="account-qualification-list"></ul></details>
 </section>
+<style>
+  .account-inventory-heading, .account-row__heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+  .account-inventory-heading h2 { margin: 0; }
+  .account-row { border-block-start: 1px solid var(--border); padding-block: var(--space-3); min-width: 0; overflow-wrap: anywhere; }
+  .account-row p { margin-block: var(--space-1); min-width: 0; }
+  .account-row details { margin-block-start: var(--space-2); }
+  .account-row .badge { max-width: 100%; white-space: normal; }
+  .account-row__actions { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
+  .account-row__actions a { display: inline-flex; align-items: center; min-height: 44px; }
+</style>
 <script src="/static/lightwork-account-inventory.js" defer></script>

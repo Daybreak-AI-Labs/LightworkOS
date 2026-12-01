@@ -3,7 +3,7 @@
   var root = document.getElementById('budget-guidance');
   var launch = document.querySelector('[data-budget-launch]');
   if (!root && !launch) return;
-  var host = root || launch, generation = 0, controller = null, context = '', current = null;
+  var host = root || launch, generation = 0, controller = null, context = '', current = null, loaded = false;
   var status = root ? document.getElementById('budget-status') : launch.querySelector('[role="status"]');
   var i18n = window.LightworkI18n;
   function text(source, values) { return i18n ? i18n.text(source, values) : source.replace(/\{(\w+)\}/g, function (all, key) { return values && key in values ? String(values[key]) : all; }); }
@@ -108,6 +108,7 @@
     finally { clearTimeout(timer); button.disabled = false; }
   }
   async function refresh() {
+    loaded = true;
     var token = ++generation;
     if (controller) controller.abort(); controller = new AbortController(); var own = controller, timer = setTimeout(function () { own.abort(); }, 20000);
     var params = new URLSearchParams(), goal = host.dataset.goal;
@@ -128,7 +129,16 @@
   if (root && i18n) i18n.validation(document.getElementById('budget-preview-form'));
   if (root) document.getElementById('budget-preview-form').addEventListener('submit', function (event) {event.preventDefault(); refresh();});
   else launch.querySelector('button').addEventListener('click', refresh);
-  window.addEventListener('pagehide', function () { generation++; if(controller)controller.abort(); current=null; context=''; });
-  window.addEventListener('pageshow', function (event) {if(event.persisted)refresh();});
-  refresh();
+  window.addEventListener('pagehide', function () {
+    generation++;
+    if (controller) controller.abort();
+    current = null; context = ''; loaded = false;
+  });
+  if (launch && launch.tagName === 'DETAILS') {
+    launch.addEventListener('toggle', function () {
+      if (launch.open && !loaded) refresh();
+    });
+  }
+  window.addEventListener('pageshow', function (event) {if (event.persisted && (root || launch.open)) refresh();});
+  if (root || launch.tagName !== 'DETAILS' || launch.open) refresh();
 }());

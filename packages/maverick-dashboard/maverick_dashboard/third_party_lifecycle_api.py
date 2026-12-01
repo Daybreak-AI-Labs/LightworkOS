@@ -8,8 +8,10 @@ or treats a governed callback intent as delivered.
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, is_dataclass
+from functools import partial
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -19,6 +21,9 @@ from starlette.concurrency import run_in_threadpool
 
 from ._shared import authenticated_subject
 from .auth import caller_principal, require_global_permission, require_permission
+from .store_failures import unavailable_when_busy
+
+log = logging.getLogger(__name__)
 
 _ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
 _OP_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,191}$"
@@ -327,7 +332,7 @@ class ThirdPartyLifecycleDependencies:
 
 def _third_party_lifecycle_authority_routes(deps, router):
     """Bind authority and related router operations."""
-    def authority(request: Request):
+    def open_authority(request: Request):
         ops = _ops()
         tenant = _tenant_id()
         principal = _principal(request, tenant)
@@ -337,16 +342,17 @@ def _third_party_lifecycle_authority_routes(deps, router):
             return principal
 
         try:
-            store = (
-                factory(
-                    tenant_id=tenant,
-                    principal_ref=principal,
-                    principal_resolver=resolver,
-                    request=request,
+            with unavailable_when_busy(log, "third-party lifecycle store is unavailable"):
+                store = (
+                    factory(
+                        tenant_id=tenant,
+                        principal_ref=principal,
+                        principal_resolver=resolver,
+                        request=request,
+                    )
+                    if callable(factory)
+                    else deps.store_for(tenant, principal)
                 )
-                if callable(factory)
-                else deps.store_for(tenant, principal)
-            )
         except ops.ThirdPartyLifecycleConfigError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except (ops.ThirdPartyLifecycleError, OSError) as exc:
@@ -359,9 +365,14 @@ def _third_party_lifecycle_authority_routes(deps, router):
             )
         return ops, tenant, principal, store
 
+    # The gate reads the settings and the store opens tenant SQLite files: file
+    # work that must not stall every other request on the event loop.
+    authority = partial(run_in_threadpool, open_authority)
+
     async def call(ops, function, *args, **kwargs):
         try:
-            return await run_in_threadpool(function, *args, **kwargs)
+            with unavailable_when_busy(log, "third-party lifecycle store is unavailable"):
+                return await run_in_threadpool(function, *args, **kwargs)
         except ops.ThirdPartyLifecycleNotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ops.ThirdPartyLifecyclePermissionDenied as exc:
@@ -433,7 +444,7 @@ def _third_party_lifecycle_authority_routes(deps, router):
     @router.get("/templates")
     async def list_templates(request: Request) -> dict[str, Any]:
         require_permission(request, "view")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         items = _jsonable(await call(ops, store.list_templates, tenant, limit=500))
         for item in items:
             item["needs_named_author"] = _unattributed_author(tenant, item["authored_by"])
@@ -446,19 +457,19 @@ def _third_party_lifecycle_list_assessments_routes(authority, call, router):
     @router.get("/assessments")
     async def list_assessments(request: Request) -> dict[str, Any]:
         require_permission(request, "view")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return {"items": _jsonable(await call(ops, store.list_assessments, tenant, limit=500))}
 
     @router.get("/lifecycles")
     async def list_lifecycles(request: Request) -> dict[str, Any]:
         require_permission(request, "view")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return {"items": _jsonable(await call(ops, store.list_lifecycles, tenant, limit=500))}
 
     @router.get("/offboarding")
     async def list_offboarding(request: Request) -> dict[str, Any]:
         require_permission(request, "view")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         items = _jsonable(await call(ops, store.list_offboarding_plans, tenant, limit=500))
         for item in items:
             item["needs_named_initiator"] = _unattributed_author(tenant, item["initiated_by"])
@@ -469,7 +480,7 @@ def _third_party_lifecycle_list_assessments_routes(authority, call, router):
         require_permission(request, "operate")
         if not (caller_principal(request) or "").startswith("user:"):
             raise HTTPException(403, "Set up individual sign-ins before writing a questionnaire for approval.")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(
             await call(ops, store.create_template_version, tenant, template_id, **body.model_dump())
         )
@@ -477,7 +488,7 @@ def _third_party_lifecycle_list_assessments_routes(authority, call, router):
     @router.get("/templates/{template_id}/versions/{version}")
     async def get_template(request: Request, template_id: ObjectPath, version: int):
         require_permission(request, "view")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(await call(ops, store.get_template_version, tenant, template_id, version))
 
     @router.post("/templates/{template_id}/versions/{version}/approve")
@@ -487,7 +498,7 @@ def _third_party_lifecycle_list_assessments_routes(authority, call, router):
         require_global_permission(request, "admin")
         if not (caller_principal(request) or "").startswith("user:"):
             raise HTTPException(403, "Sign in with an individual account to approve a questionnaire.")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         record = await call(ops, store.get_template_version, tenant, template_id, version)
         if _unattributed_author(tenant, record.authored_by):
             raise HTTPException(
@@ -510,7 +521,7 @@ def _third_party_lifecycle_list_assessments_routes(authority, call, router):
         request: Request, assessment_id: ObjectPath, body: AssessmentCreateIn
     ):
         require_permission(request, "operate")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         from .vendor_profile import effect_guard, registered_vendor
         registered_vendor(tenant, body.vendor_ref)
         return _jsonable(
@@ -521,13 +532,13 @@ def _third_party_lifecycle_list_assessments_routes(authority, call, router):
     @router.get("/assessments/{assessment_id}")
     async def get_assessment(request: Request, assessment_id: ObjectPath):
         require_permission(request, "view")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(await call(ops, store.get_assessment, tenant, assessment_id))
 
     @router.get("/assessments/{assessment_id}/required-questions")
     async def required_questions(request: Request, assessment_id: ObjectPath):
         require_permission(request, "view")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         items = await call(ops, store.required_questions, tenant, assessment_id)
         return {"assessment_id": assessment_id, "required_questions": _jsonable(items)}
 
@@ -536,7 +547,7 @@ def _third_party_lifecycle_list_assessments_routes(authority, call, router):
         request: Request, assessment_id: ObjectPath, question_id: ObjectPath, body: ResponseIn
     ):
         require_permission(request, "operate")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(
             await call(
                 ops, store.record_response, tenant, assessment_id, question_id, **body.model_dump()
@@ -546,7 +557,7 @@ def _third_party_lifecycle_list_assessments_routes(authority, call, router):
     @router.post("/assessments/{assessment_id}/evaluate")
     async def evaluate_assessment(request: Request, assessment_id: ObjectPath, body: RevisionIn):
         require_permission(request, "operate")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(
             await call(ops, store.evaluate_assessment, tenant, assessment_id, **body.model_dump())
         )
@@ -556,7 +567,7 @@ def _third_party_lifecycle_list_assessments_routes(authority, call, router):
         request: Request, assessment_id: ObjectPath, task_id: ObjectPath, body: AssessmentTaskIn
     ):
         require_permission(request, "operate")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(
             await call(
                 ops, store.set_assessment_task, tenant, assessment_id, task_id, **body.model_dump()
@@ -566,7 +577,7 @@ def _third_party_lifecycle_list_assessments_routes(authority, call, router):
     @router.put("/lifecycles/{lifecycle_id}")
     async def create_lifecycle(request: Request, lifecycle_id: ObjectPath, body: LifecycleCreateIn):
         require_permission(request, "operate")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         from .vendor_profile import effect_guard, registered_vendor
         registered_vendor(tenant, body.vendor_ref)
         return _jsonable(
@@ -577,7 +588,7 @@ def _third_party_lifecycle_list_assessments_routes(authority, call, router):
     @router.get("/lifecycles/{lifecycle_id}")
     async def get_lifecycle(request: Request, lifecycle_id: ObjectPath):
         require_permission(request, "view")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(await call(ops, store.get_lifecycle, tenant, lifecycle_id))
 
 
@@ -591,7 +602,7 @@ def _third_party_lifecycle_transition_lifecycle_routes(authority, call, router):
             require_global_permission(request, "admin")
         else:
             require_permission(request, "operate")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         payload = body.model_dump()
         target = payload.pop("target_stage")
         from .vendor_profile import effect_guard
@@ -607,7 +618,7 @@ def _third_party_lifecycle_transition_lifecycle_routes(authority, call, router):
         require_global_permission(request, "admin")
         if not (caller_principal(request) or "").startswith("user:"):
             raise HTTPException(403, "Set up individual sign-ins before starting offboarding approval.")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(
             await call(
                 ops, store.begin_offboarding, tenant, lifecycle_id, plan_id, **body.model_dump()
@@ -617,13 +628,13 @@ def _third_party_lifecycle_transition_lifecycle_routes(authority, call, router):
     @router.get("/offboarding/{plan_id}")
     async def get_offboarding(request: Request, plan_id: ObjectPath):
         require_permission(request, "view")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(await call(ops, store.get_offboarding_plan, tenant, plan_id))
 
     @router.post("/offboarding/{plan_id}/legal-hold")
     async def set_legal_hold(request: Request, plan_id: ObjectPath, body: LegalHoldIn):
         require_global_permission(request, "admin")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(
             await call(ops, store.set_legal_hold, tenant, plan_id, **body.model_dump())
         )
@@ -633,7 +644,7 @@ def _third_party_lifecycle_transition_lifecycle_routes(authority, call, router):
         request: Request, plan_id: ObjectPath, task_id: ObjectPath, body: OffboardingTaskIn
     ):
         require_permission(request, "operate")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(
             await call(
                 ops, store.set_offboarding_task, tenant, plan_id, task_id, **body.model_dump()
@@ -647,7 +658,7 @@ def _third_party_lifecycle_transition_lifecycle_routes(authority, call, router):
         require_global_permission(request, "admin")
         if not (caller_principal(request) or "").startswith("user:"):
             raise HTTPException(403, "Sign in with an individual account to approve offboarding.")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         plan = await call(ops, store.get_offboarding_plan, tenant, plan_id)
         if _unattributed_author(tenant, plan.initiated_by):
             raise HTTPException(
@@ -663,7 +674,7 @@ def _third_party_lifecycle_transition_lifecycle_routes(authority, call, router):
     @router.get("/callbacks/{callback_id}")
     async def get_callback(request: Request, callback_id: ObjectPath):
         require_permission(request, "view")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         result = _jsonable(await call(ops, store.get_callback, tenant, callback_id))
         result.pop("lease_token", None)
         return result
@@ -671,7 +682,7 @@ def _third_party_lifecycle_transition_lifecycle_routes(authority, call, router):
     @router.post("/callbacks/claim")
     async def claim_callbacks(request: Request, body: ClaimCallbacksIn):
         require_global_permission(request, "admin")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return {
             "items": _jsonable(await call(ops, store.claim_callbacks, tenant, **body.model_dump()))
         }
@@ -679,7 +690,7 @@ def _third_party_lifecycle_transition_lifecycle_routes(authority, call, router):
     @router.post("/callbacks/{callback_id}/fail")
     async def fail_callback(request: Request, callback_id: ObjectPath, body: FailCallbackIn):
         require_global_permission(request, "admin")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(
             await call(ops, store.fail_callback, tenant, callback_id, **body.model_dump())
         )
@@ -687,7 +698,7 @@ def _third_party_lifecycle_transition_lifecycle_routes(authority, call, router):
     @router.post("/callbacks/{callback_id}/acknowledge")
     async def acknowledge_callback(request: Request, callback_id: ObjectPath, body: AckCallbackIn):
         require_global_permission(request, "admin")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(
             await call(ops, store.acknowledge_callback, tenant, callback_id, **body.model_dump())
         )
@@ -695,7 +706,7 @@ def _third_party_lifecycle_transition_lifecycle_routes(authority, call, router):
     @router.post("/callbacks/{callback_id}/requeue")
     async def requeue_callback(request: Request, callback_id: ObjectPath, body: RequeueCallbackIn):
         require_global_permission(request, "admin")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(
             await call(ops, store.requeue_dead_letter, tenant, callback_id, **body.model_dump())
         )
@@ -705,7 +716,7 @@ def _third_party_lifecycle_transition_lifecycle_routes(authority, call, router):
         request: Request, assessment_id: ObjectPath, export_id: ObjectPath, body: ExportIn
     ):
         require_permission(request, "operate")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(
             await call(
                 ops, store.export_assessment, tenant, assessment_id, export_id, **body.model_dump()
@@ -717,7 +728,7 @@ def _third_party_lifecycle_transition_lifecycle_routes(authority, call, router):
         request: Request, lifecycle_id: ObjectPath, export_id: ObjectPath, body: ExportIn
     ):
         require_permission(request, "operate")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(
             await call(
                 ops, store.export_lifecycle, tenant, lifecycle_id, export_id, **body.model_dump()
@@ -727,13 +738,13 @@ def _third_party_lifecycle_transition_lifecycle_routes(authority, call, router):
     @router.get("/exports/{export_id}")
     async def get_export(request: Request, export_id: ObjectPath):
         require_permission(request, "view")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(await call(ops, store.get_export, tenant, export_id))
 
     @router.post("/retention/purge")
     async def purge(request: Request, body: PurgeIn):
         require_global_permission(request, "admin")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         return _jsonable(await call(ops, store.purge_expired, tenant, **body.model_dump()))
 
 
@@ -742,7 +753,7 @@ def _third_party_lifecycle_integrity_routes(authority, call, router):
     @router.get("/integrity")
     async def integrity(request: Request):
         require_global_permission(request, "audit")
-        ops, tenant, _principal_ref, store = authority(request)
+        ops, tenant, _principal_ref, store = await authority(request)
         result = _jsonable(await call(ops, store.verify_integrity, tenant))
         result["valid"] = True
         return result

@@ -1004,6 +1004,8 @@ def retire_stale(*, older_than_days: float, model_id: str | None = None,
                    scope=(ctx or None), rung="prompt", line=ln, phase="retire")
             if strict and recorded is not True:
                 raise RuntimeError("The retired lesson could not be recorded; the change may remain")
+        except AuditRefused:
+            raise
         except Exception:  # pragma: no cover -- legacy audit best-effort
             if strict:
                 raise

@@ -14,11 +14,10 @@
   <a href="https://github.com/Daybreak-AI-Labs/LightworkOS/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Daybreak-AI-Labs/LightworkOS/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
   <a href="docs/source-install.md"><img alt="Python 3.11 | 3.12" src="https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg"></a>
-  <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-orange.svg">
 </p>
 
 <p align="center">
-  <b>Alpha.</b> Version 0.1.7 is unreleased: you install from source, and configuration and APIs
+  Version 0.1.7 is unreleased: you install from source, and configuration and APIs
   can change (<a href="CHANGELOG.md">CHANGELOG.md</a>).
 </p>
 
@@ -66,6 +65,15 @@ grant access or deploy. Every run is a saved case you can return to. Open
 **Workforce**, then **Starter teams**; the Copilot panel offers the same
 operations under the same permissions.
 
+## In-house legal workspace
+
+Enable **Legal workspace** in Settings to manage legal intake, contracts, outside
+counsel, assignments for four digital paralegals and five digital associates,
+and the general counsel’s review queue. Workers draft from selected evidence
+under an approved budget; supervising counsel reviews the result.
+See the [legal workspace guide](docs/legal-workspace.md) for setup, workflow
+coverage and integration boundaries.
+
 ## Autonomous Shoring
 
 Starter teams are the front line of Autonomous Shoring: moving a whole
@@ -111,7 +119,7 @@ API.
 | Starter teams | Every team's sample produces exactly its expected findings, with provenance, no AI calls and no outside effects | [`test_starter_teams.py`](packages/maverick-core/tests/test_starter_teams.py) |
 | Governance guarantees (`python proof/run_proof.py`) | **7 of 7** pass, including no money-moving tool in any finance specialist and segregation of duties | [proof/RESULTS.md](proof/RESULTS.md) |
 | Unsafe actions (governance frontier benchmark) | **72 of 72** scripted unsafe actions blocked; **48 of 48** harmless look-alikes allowed | [results](benchmarks/GOVERNANCE_FRONTIER_RESULTS.md) |
-| Cost of the controls (harness overhead benchmark) | **No** extra model calls or tokens; identical answers in **36 of 36** pairs; median **17.87 ms** per task | [results](benchmarks/HARNESS_OVERHEAD_RESULTS.md) |
+| Cost of the controls (harness overhead benchmark) | **No** extra model calls or tokens; identical answers in **36 of 36** pairs; median **23.22 ms** per task | [results](benchmarks/HARNESS_OVERHEAD_RESULTS.md) |
 | Prompt-attack screening (Agent Shield) | **83.9%** of 31 held-out attacks caught at the medium threshold the dashboard and setup wizard choose, **71.0%** at the high threshold used when no settings file exists; 2 of 32 harmless prompts flagged at both | [results](benchmarks/security/RESULTS.md) |
 | Engineering | **47,000+** tests; more than 20 CI gates beyond the linter | [CONTRIBUTING.md](CONTRIBUTING.md#lint-and-ci-gates) |
 
@@ -135,11 +143,12 @@ contract.
      maverick.domain_edit.workflow_readiness() is "needs_setup" on a fresh install. -->
 
 A catalog's size is not its capability. Lightwork ships 2,031 specialist packs
-in 54 business suites, but a pack starts only when every tool its
-workflow names is available. On a fresh install that blocks 965 of them: 686
-need only web search (`[capabilities] web_search = true`), and the rest need
-a connection for a named tool. Starter teams avoid that gap by running their
-specialists over the evidence you approved instead of fetching it.
+in 54 business suites, but a pack starts only when the tools its workflow
+names are available. On a fresh install 279 of them need a connection for a
+named tool first. Web search is on by default (off on an enterprise install)
+and never blocks a pack: without it, the pack starts and says where a live
+search would have helped. Starter teams avoid the connection gap by running
+their specialists over the evidence you approved instead of fetching it.
 
 ## Why it is built this way
 
@@ -185,7 +194,7 @@ More to try without an AI key, and what is on by default: [technical overview](d
 
 ## Limits
 
-- **Alpha:** no release yet, and configuration and APIs can change.
+- **Compatibility:** Configuration and APIs can change.
 - **No isolation by default:** see the warning above.
 - **Teams work from what you supply.** They do not fetch from your systems, and their checks trust the values in the export you approve.
 - **Starter teams are qualified offline** on synthetic samples only, not yet for live AI output or customer acceptance ([details](docs/starter-teams.md#what-qualification-means)).

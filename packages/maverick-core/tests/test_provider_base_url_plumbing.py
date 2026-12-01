@@ -41,8 +41,10 @@ def clean_provider_env(monkeypatch, tmp_path):
 class _Recorder:
     last_kwargs: dict | None = None
 
-    def __init__(self, api_key=None, base_url=None):
-        type(self).last_kwargs = {"api_key": api_key, "base_url": base_url}
+    def __init__(self, api_key=None, base_url=None, default_headers=None):
+        type(self).last_kwargs = {
+            "api_key": api_key, "base_url": base_url, "default_headers": default_headers,
+        }
 
 
 def test_dispatch_forwards_base_url_to_vllm(monkeypatch):
@@ -51,7 +53,9 @@ def test_dispatch_forwards_base_url_to_vllm(monkeypatch):
 
     monkeypatch.setattr(vp, "VLLMClient", _Recorder)
     get_provider_client("vllm", api_key=None, base_url="http://h:1/v1")
-    assert _Recorder.last_kwargs == {"api_key": None, "base_url": "http://h:1/v1"}
+    assert _Recorder.last_kwargs == {
+        "api_key": None, "base_url": "http://h:1/v1", "default_headers": None,
+    }
 
 
 def test_dispatch_forwards_base_url_to_ollama(monkeypatch):
@@ -96,7 +100,9 @@ def test_dispatch_forwards_base_url_to_cloud_vendors(monkeypatch, provider, modu
     mod = importlib.import_module(f"maverick.providers.{module}")
     monkeypatch.setattr(mod, cls, _Recorder)
     get_provider_client(provider, api_key="k", base_url="https://gw.corp/v1")
-    assert _Recorder.last_kwargs == {"api_key": "k", "base_url": "https://gw.corp/v1"}
+    assert _Recorder.last_kwargs == {
+        "api_key": "k", "base_url": "https://gw.corp/v1", "default_headers": None,
+    }
 
 
 @pytest.mark.parametrize("module,cls,var,host", [

@@ -12,7 +12,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from maverick import budget_guidance
+from maverick import budget_guidance, decision_requests
 from maverick_dashboard import flow_approval_inbox
 from maverick_dashboard import personal_notifications_api as api
 
@@ -26,16 +26,17 @@ def _goal(goal_id, status, *, result=None, deadline=None, domain="finance_ap"):
 
 
 def _projection(monkeypatch, goals, *, questions=None, approvals=(), states=None, flows=None,
-                budget=None):
+                budget=None, decisions=()):
     world = SimpleNamespace(
         personal_alert_goals=lambda actor, **kw: [] if kw["after_id"] else goals,
         open_questions=lambda goal_id: (questions or {}).get(goal_id, []),
         list_projects=lambda **_: [], get_project=lambda _id: None,
         pending_approvals=lambda: list(approvals),
         approval_state=lambda approval_id: (states or {}).get(approval_id))
-    monkeypatch.setattr(api.auth, "can_access_goal", lambda *_: True)
+    monkeypatch.setattr(api.auth, "can_access_goal", lambda *_, **_kw: True)
     monkeypatch.setattr(api.auth, "has_permission", lambda *_: True)
     monkeypatch.setattr(api.auth, "caller_suites", lambda *_: None)
+    monkeypatch.setattr(decision_requests, "list_open", lambda *_args, **_kw: decisions)
     monkeypatch.setattr(flow_approval_inbox, "pending_for_request",
                         lambda _request: {"items": flows or [], "coverage": "current"})
     monkeypatch.setattr(budget_guidance, "warning_sources", lambda _actor: list(budget or []))
@@ -64,7 +65,7 @@ def test_task_state_alerts_say_you_started_it_what_to_do_and_open_the_task(monke
     _assert_explained(state)
     assert state["label"] == label and state["action"] == action
     assert state["reason"] == "You started this task"
-    assert state["href"] == "/chat/goal/1"
+    assert state["href"] == "/chat/goal/1" + ("#answer-panel" if status == "done" else "")
     assert state["agent"] == "finance_ap"  # "Mute alerts from this agent" can name it
 
 
@@ -73,7 +74,7 @@ def test_changed_result_alert_asks_for_a_review_without_the_result(monkeypatch):
     changed = sources["goal:2:result"]
     _assert_explained(changed)
     assert changed["action"] == "Review the updated result"
-    assert changed["href"] == "/chat/goal/2"
+    assert changed["href"] == "/chat/goal/2#answer-panel"
 
 
 def test_question_alert_opens_the_answer_box_and_says_the_task_waits(monkeypatch):
@@ -87,7 +88,33 @@ def test_question_alert_opens_the_answer_box_and_says_the_task_waits(monkeypatch
     assert alert["action"] == "Answer the agent's question so the task can continue"
     assert alert["due_at"] is None and alert["no_due"] == "The task waits until you answer"
     assert alert["waiting_since"] == asked
-    assert alert["href"] == "/chat/goal/3#question-panel"
+    assert alert["href"] == "/chat/goal/3#question-7"
+
+
+def test_each_open_question_has_its_own_link(monkeypatch):
+    questions = [
+        SimpleNamespace(id=ident, goal_id=3, question="PRIVATE QUESTION?", asked_at=time.time())
+        for ident in (6, 7)
+    ]
+    sources = _projection(monkeypatch, [(_goal(3, "blocked"), 1, 0)], questions={3: questions})
+    for ident in (6, 7):
+        assert sources[f"goal:3:question:{ident}"]["href"] == f"/chat/goal/3#question-{ident}"
+
+
+def test_stopped_task_does_not_keep_alerting_for_its_old_question(monkeypatch):
+    question = SimpleNamespace(id=7, goal_id=3, question="PRIVATE QUESTION?", asked_at=time.time())
+    assert not _projection(monkeypatch, [(_goal(3, "cancelled"), 1, 0)], questions={3: [question]})
+
+
+def test_open_owner_decision_links_to_its_card_without_repeating_it(monkeypatch):
+    decision = SimpleNamespace(id=8, goal_id=3, created_at=time.time(),
+                               expires_at=time.time() + 600, question="PRIVATE QUESTION?")
+    monkeypatch.setattr(decision_requests, "refusal", lambda *_args, **_kw: ("", ""))
+    sources = _projection(monkeypatch, [(_goal(3, "blocked"), 1, 0)], decisions=[decision])
+    alert = sources["goal:3:decision:8"]
+    _assert_explained(alert)
+    assert alert["href"] == "/chat/goal/3#decision-8"
+    assert alert["due_at"] == decision.expires_at
 
 
 def test_deadline_alert_carries_the_real_deadline(monkeypatch):
@@ -170,3 +197,34 @@ def test_a_new_alert_kind_still_says_why_what_and_by_when(monkeypatch):
                 "href": "/approvals#approval-1"}
     sources = _projection(monkeypatch, [], budget=[reminder])
     _assert_explained(sources["reminder:1"])
+
+
+def test_the_projection_reads_grants_and_the_world_once_for_every_task(monkeypatch):
+    # The badge checks every task the person started. Each check still runs in
+    # full; only the caller's grants and the world handle are read once.
+    goals = [(_goal(n, "failed"), 1, 0) for n in range(1, 6)]
+    world = SimpleNamespace(
+        personal_alert_goals=lambda actor, **kw: [] if kw["after_id"] else goals,
+        open_questions=lambda goal_id: [], list_projects=lambda **_: [], get_project=lambda _id: None,
+        pending_approvals=list, approval_state=lambda approval_id: None)
+    checkers, checks = [], []
+
+    def checker(request):
+        checkers.append(1)
+        return lambda domain, profile=None: True
+
+    def can_access(request, goal, *, world=None, domain_allowed=None):
+        checks.append((goal.id, world, domain_allowed))
+        return True
+
+    monkeypatch.setattr(api.auth, "domain_suites_checker", checker)
+    monkeypatch.setattr(api.auth, "can_access_goal", can_access)
+    monkeypatch.setattr(api.auth, "has_permission", lambda *_: True)
+    monkeypatch.setattr(api.auth, "caller_suites", lambda *_: None)
+    monkeypatch.setattr(decision_requests, "list_open", lambda *_args, **_kw: [])
+    monkeypatch.setattr(flow_approval_inbox, "pending_for_request", lambda _request: {"items": [], "coverage": "current"})
+    monkeypatch.setattr(budget_guidance, "warning_sources", lambda _actor: [])
+    api._projection(object(), "user:alice", world=world)
+    assert checkers == [1]
+    assert [goal_id for goal_id, _w, _d in checks] == [1, 2, 3, 4, 5]
+    assert all(w is world and callable(d) for _g, w, d in checks)

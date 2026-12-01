@@ -513,9 +513,16 @@ async def settings_set_model_rate(request: Request) -> RedirectResponse:
     return RedirectResponse("/settings?saved=model_rate#settings-model-prices", status_code=303)
 
 
-SELF_HOSTED_LABELS = {"ollama": "Ollama", "vllm": "vLLM", "tgi": "Hugging Face TGI"}
+SELF_HOSTED_LABELS = {"ollama": "Ollama", "vllm": "vLLM", "tgi": "Hugging Face TGI",
+                      "openai_compatible": "OpenAI-compatible server"}
 SELF_HOSTED_STATE_WORDS = {"marked_free": "Marked free", "private": "Free: private address",
-                           "priced": "Charged at your set price", "ceiling": "Safety ceiling"}
+                           "priced": "Charged at your set price", "ceiling": "Safety ceiling",
+                           "needs_price": "Stops until you set a price or mark it free"}
+SELF_HOSTED_CHOICE = "Choose Ollama, vLLM, TGI or an OpenAI-compatible server."
+COMPATIBLE_NOT_PRIVATE = (
+    "Only an OpenAI-compatible server on this computer or your private network can be "
+    "marked free. This server's address is not, so set its price instead."
+)
 SELF_HOSTED_CONFIRM = "Confirm that you run this server or that it charges nothing."
 
 
@@ -529,7 +536,8 @@ def self_hosted_states() -> list[dict[str, str]]:
 
 
 def apply_self_hosted_free(request: Request, name: str, free: bool) -> dict:
-    """Mark an Ollama, vLLM or TGI server free, or charge it again.
+    """Mark an Ollama, vLLM, TGI or local OpenAI-compatible server free, or
+    charge it again.
 
     One path for the Settings form and the Copilot: an installation
     administrator only, an audited write, then a read-back of the price in
@@ -542,7 +550,12 @@ def apply_self_hosted_free(request: Request, name: str, free: bool) -> dict:
     from . import settings_store
 
     if name not in settings_store.SELF_HOSTED_PROVIDERS:
-        raise HTTPException(status_code=400, detail="Choose Ollama, vLLM or TGI.")
+        raise HTTPException(status_code=400, detail=SELF_HOSTED_CHOICE)
+    if free and name == "openai_compatible":
+        from maverick.budget import _is_private_endpoint, _self_hosted_endpoint
+
+        if not _is_private_endpoint(_self_hosted_endpoint(name)[0]):
+            raise HTTPException(status_code=409, detail=COMPATIBLE_NOT_PRIVATE)
 
     def effective_free() -> bool:
         return get_provider_config(name).get("price_per_mtok") == "free"
@@ -576,14 +589,14 @@ def apply_self_hosted_free(request: Request, name: str, free: bool) -> dict:
 
 @router.post("/settings/models/self-hosted-free")
 async def settings_self_hosted_free(request: Request) -> RedirectResponse:
-    """Mark an Ollama, vLLM or TGI server free, or charge it again."""
+    """Mark an Ollama, vLLM, TGI or local OpenAI-compatible server free, or charge it again."""
     _app()._require_same_origin(request)
     auth.require_global_permission(request, "admin")
     form = await request.form()
     name = str(form.get("provider", ""))
     free = form.get("free") == "on"
     if name not in SELF_HOSTED_LABELS:
-        raise HTTPException(status_code=400, detail="Choose Ollama, vLLM or TGI.")
+        raise HTTPException(status_code=400, detail=SELF_HOSTED_CHOICE)
     if free and form.get("confirm") != "on":
         raise HTTPException(status_code=400, detail=SELF_HOSTED_CONFIRM)
     await run_in_threadpool(apply_self_hosted_free, request, name, free)
@@ -1405,7 +1418,8 @@ def _users_context(request: Request) -> dict:
             "workspace_roles": workspace_role_options.get(wm_tenant, []),
             "workspace_member_count": len(member_rosters.get(wm_tenant, {})),
             "role_descriptions": role_descriptions(),
-            "bootstrap_admins": [], "auth_on": True, "default_role": rbac.default_role(), "workspace_roles_initialized": rbac.tenant_role_scope_initialized(),
+            "bootstrap_admins": [], "auth_on": True, "company_signin": oidc_enabled() or proxy_auth_enabled(),
+            "default_role": rbac.default_role(), "workspace_roles_initialized": rbac.tenant_role_scope_initialized(),
             "you": auth.caller_principal(request),
             "saved": ("Workspace invitation revoked."
                       if request.query_params.get("saved") == "workspace_invite_revoked" else ""),
@@ -1416,8 +1430,8 @@ def _users_context(request: Request) -> dict:
             "workspace_pending_invites": [inv for inv in workspace_invites if inv.pending],
             "workspace_recent_invites": [inv for inv in workspace_invites if inv.used_at is not None][:20],
         }
-    auth_on = (auth.caller_principal(request) is not None
-               or oidc_enabled() or proxy_auth_enabled())
+    company_signin = oidc_enabled() or proxy_auth_enabled()
+    auth_on = auth.caller_principal(request) is not None or company_signin
     env = (_os.environ.get("MAVERICK_DASHBOARD_ADMINS") or "").strip()
     if env:
         bootstrap = [a.strip() for a in env.split(",") if a.strip()]
@@ -1505,6 +1519,7 @@ def _users_context(request: Request) -> dict:
         "bootstrap_admins": sorted(bootstrap),
         "default_role": rbac.default_role(), "workspace_roles_initialized": rbac.tenant_role_scope_initialized(),
         "auth_on": auth_on,
+        "company_signin": company_signin,
         "you": auth.caller_principal(request),
         "saved": saved,
         "suite_grants": sorted(grants.items()),
@@ -2180,6 +2195,7 @@ def spending_limits_page(request: Request, saved: str = "", error: str = "",
         task_cap = None
     return _app().templates.TemplateResponse(request, "spending_limits.html", {
         "view": view,
+        "agent_names": _team_agent_names(row.get("principal") for row in view.get("people") or []),
         # The same per-task limit the chat composer shows ("Task limits").
         "task_cap": task_cap,
         "alert_at": _alert_points(),
@@ -2194,6 +2210,31 @@ def spending_limits_page(request: Request, saved: str = "", error: str = "",
         "error": _LIMIT_ERRORS.get(error, ""),
         "load_error": load_error,
     })
+
+
+def _team_agent_names(principals) -> dict[str, str]:
+    """Readable names for team agents (``agent:<team>.<agent>``) that run a
+    specialist: "Government Invoice Prep, Retest-team team" instead of the
+    pack name. Other principals keep their usual identity text."""
+    wanted = {str(p) for p in principals if str(p or "").startswith("agent:") and "." in str(p)}
+    if not wanted:
+        return {}
+    try:
+        from maverick.fleet import list_fleets
+
+        from .plain_labels import specialist_names
+
+        domains: dict[str, tuple[str, str]] = {}
+        for fleet in list_fleets():
+            for agent in fleet.agents:
+                principal = fleet.principal_for(agent.name)
+                if principal in wanted and agent.domain:
+                    domains[principal] = (agent.domain, fleet.name)
+        names = specialist_names(domain for domain, _team in domains.values())
+    except Exception:  # noqa: BLE001 -- names are a convenience; identities still show
+        return {}
+    return {principal: f"{names[domain]}, {team} team"
+            for principal, (domain, team) in domains.items() if domain in names}
 
 
 def _limit_preview(scope: str, amount: str, period: str, principal: str) -> tuple[dict | None, str]:

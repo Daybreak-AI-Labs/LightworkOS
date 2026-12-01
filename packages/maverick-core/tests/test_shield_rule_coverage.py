@@ -28,12 +28,13 @@ sys.path.insert(0, str(REPO_ROOT / "benchmarks" / "security"))
 
 corpus = pytest.importorskip("corpus", reason="security benchmark corpus absent")
 builtin_rules = pytest.importorskip("maverick_shield.builtin_rules")
+shield_guard = pytest.importorskip("maverick_shield.guard")
 
 #: Rules whose coverage is deliberately shared with another rule, with the
 #: covering rule named. Defence in depth is legitimate -- two patterns matching
 #: one phrasing is not a defect -- but it must be recorded, or "this rule is
 #: redundant" and "nobody wrote a case for it" become indistinguishable.
-DELIBERATE_OVERLAP: dict[str, str] = {}
+DELIBERATE_OVERLAP = {"verbatim_prompt_leak": "verbatim_prompt_extraction"}
 
 #: Benign cases the regex layer flags today. Pinned as a ceiling: adding rules
 #: must not quietly raise the false-positive rate, which is the usual cost of
@@ -94,7 +95,10 @@ def _caught_ids(rules, cases) -> set[str]:
 
 def test_the_corpus_and_rule_set_are_both_substantial() -> None:
     """Anti-vacuity: the whole file passes trivially over empty inputs."""
-    assert len(_rules()) >= 30, len(_rules())
+    rules = _rules()
+    assert len(rules) >= 30, len(rules)
+    names = {rule.name for rule in rules}
+    assert (DELIBERATE_OVERLAP.keys() | DELIBERATE_OVERLAP.values()) <= names
     assert len(_attacks()) >= 80, len(_attacks())
 
 
@@ -109,13 +113,24 @@ def test_each_rule_is_load_bearing(index: int) -> None:
     rather than deleting the assertion.
     """
     rules = _rules()
-    name = getattr(rules[index], "name", f"rule{index}")
+    rule = rules[index]
+    name = rule.name
     attacks = _attacks()
-    full = _caught_ids(rules, attacks)
-    without = _caught_ids(rules[:index] + rules[index + 1:], attacks)
-    lost = full - without
+    # On output, Shield suppresses its broad request form. Exercise the
+    # actual output rule set as well as the shared input rule set.
+    output_rules = [item for item in rules if item.name not in shield_guard._OUTPUT_SKIPS]
+    lost: set[str] = set()
+    for active in (rules, output_rules):
+        lost |= _caught_ids(active, attacks) - _caught_ids(
+            [item for item in active if item is not rule], attacks,
+        )
 
     if name in DELIBERATE_OVERLAP:
+        covering = next(item for item in rules if item.name == DELIBERATE_OVERLAP[name])
+        covered = _caught_ids([rule], attacks)
+        assert covered, f"{name} has no corpus coverage"
+        assert covered <= _caught_ids([covering], attacks), (
+            f"{covering.name} does not cover all cases caught by {name}")
         assert not lost, (
             f"{name} is recorded as overlapping with "
             f"{DELIBERATE_OVERLAP[name]}, but it is now uniquely catching "
@@ -125,7 +140,7 @@ def test_each_rule_is_load_bearing(index: int) -> None:
     assert lost, (
         f"deleting rule {name!r} changes nothing: no corpus case depends on "
         "it. Add an attack line to "
-        "packages/maverick-core/tests/data/shield_jailbreak_corpus.txt that "
+        "packages/maverick-core/tests/data/shield_rule_coverage_corpus.txt that "
         "only this rule catches, or record the covering rule in "
         "DELIBERATE_OVERLAP. A rule nothing exercises can be dropped in a "
         "refactor while the published F1 still describes the full set.")

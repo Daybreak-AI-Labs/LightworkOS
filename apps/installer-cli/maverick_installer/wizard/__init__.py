@@ -64,6 +64,7 @@ except ImportError:  # pragma: no cover
 # primitives, console and CONFIG_* paths through ._seams at call time, so a
 # monkeypatch on this facade applies to them too.
 from .. import models as catalog
+from ._common import _addressed as _addressed
 from ._common import _append_nested_product_config as _append_nested_product_config
 from ._common import _csv_list as _csv_list
 from ._common import _emit_kv as _emit_kv
@@ -75,6 +76,7 @@ from ._common import _valid_config_name as _valid_config_name
 from .advanced import _FEATURE_LOCKS as _FEATURE_LOCKS
 from .advanced import _LOCAL_FIRST_PROVIDERS as _LOCAL_FIRST_PROVIDERS
 from .advanced import _ask_chat_and_resource_followups as _ask_chat_and_resource_followups
+from .advanced import _ask_contained_commands as _ask_contained_commands
 from .advanced import _ask_dashboard_followups as _ask_dashboard_followups
 from .advanced import _ask_ed25519_keys as _ask_ed25519_keys
 from .advanced import _ask_external_agent_followups as _ask_external_agent_followups
@@ -86,6 +88,8 @@ from .advanced import _ask_model_followups as _ask_model_followups
 from .advanced import _ask_regulated_deployment as _ask_regulated_deployment
 from .advanced import _ask_self_harness_evaluation_boundary as _ask_self_harness_evaluation_boundary
 from .advanced import _ask_self_harness_followups as _ask_self_harness_followups
+from .advanced import _ask_task_folders as _ask_task_folders
+from .advanced import _ask_work_area as _ask_work_area
 from .advanced import _ask_workspace_servers as _ask_workspace_servers
 from .advanced import _bad_network as _bad_network
 from .advanced import _cfg_advanced as _cfg_advanced
@@ -156,6 +160,7 @@ from .advanced import _require_secure_url as _require_secure_url
 from .advanced import _secure_or_loopback_url as _secure_or_loopback_url
 from .advanced import _spending_alert_at as _spending_alert_at
 from .advanced import _split_csv as _split_csv
+from .advanced import _ssh_destination as _ssh_destination
 from .advanced import _typical_cost_min_runs as _typical_cost_min_runs
 from .advanced import pick_advanced as pick_advanced
 from .advanced import pick_department_access as pick_department_access
@@ -613,7 +618,9 @@ def preflight() -> bool:
 
     # Docker availability determines whether the simple setup can safely
     # offer file changes and command execution in an isolated work area.
-    if shutil.which("docker"):
+    if not _docker_available() and _podman_available():
+        console.print("[green]✓[/green] Podman is available")
+    elif shutil.which("docker"):
         try:
             subprocess.run(
                 ["docker", "version"],
@@ -2692,22 +2699,26 @@ def pick_api_keys() -> dict[str, Any]:
     return result
 
 
-def _docker_available() -> bool:
-    """Return True iff the `docker` binary is on PATH AND the daemon
-    responds. Used to pick a safe sandbox default in consumer mode and
+def _docker_available(engine: str = "docker") -> bool:
+    """Return True iff the `docker` binary (or ``engine``) is on PATH AND
+    answers. Used to pick a safe sandbox default in consumer mode and
     to choose the wizard's default in dev mode."""
-    if not shutil.which("docker"):
+    if not shutil.which(engine):
         return False
     try:
-        subprocess.run(
-            ["docker", "version"],
-            capture_output=True,
-            timeout=2,
-            check=True,
-        )
+        subprocess.run([engine, "version"], capture_output=True, timeout=2, check=True)
         return True
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
         return False
+
+
+def _podman_available() -> bool:
+    return _docker_available("podman")
+
+
+def _container_backend() -> str:
+    """Docker when its daemon answers, else Podman, else local (file work off)."""
+    return "docker" if _docker_available() else "podman" if _podman_available() else "local"
 
 
 # Container backends pick their image from the coding language (see
@@ -2715,16 +2726,6 @@ def _docker_available() -> bool:
 # and devcontainer reuses the user's own image, so the language hint only
 # changes anything for these three.
 _LANGUAGE_BACKENDS = {"docker", "gvisor", "podman", "kubernetes"}
-
-
-def _ssh_destination(value: Any) -> str:
-    """Validate a destination's structure without invoking SSH or resolving DNS."""
-    destination = value.strip() if isinstance(value, str) else ""
-    if any(ord(character) < 32 or ord(character) == 127 for character in destination) or not re.fullmatch(r"(?:[^\s@/:\\]+@)?[^\s@/\\]+", destination):
-        raise ValueError("SSH destination must be a host, user@host, or SSH config alias")
-    if destination.rsplit("@", 1)[-1].startswith("-") or destination.startswith("-"):
-        raise ValueError("SSH destination cannot start with an option prefix")
-    return destination
 
 
 def pick_sandbox() -> dict[str, Any]:
@@ -2803,7 +2804,7 @@ def pick_sandbox() -> dict[str, Any]:
             )
             console.print(kubernetes_deny_all_manifest(cfg["namespace"]), highlight=False)
             console.print("\n  kubectl apply -f - <<'EOF' ... EOF   (paste the manifest above)\n")
-    return _ask_workspace_servers(cfg)
+    return _ask_workspace_servers(_ask_work_area(cfg))
 
 
 def pick_research_execution() -> dict[str, Any]:
@@ -5504,7 +5505,7 @@ def run_fast() -> int:
     # daemon isn't up -- otherwise fast-setup writes a docker config that the
     # very next `maverick start` can't run (the user never chose docker, yet
     # hits "Docker not available"). Mirrors write_consumer_config.
-    backend = "docker" if _docker_available() else "local"
+    backend = _container_backend()
     sandbox = {
         "backend": backend,
         "workdir": str(Path.home() / "maverick-workspace"),
@@ -5634,14 +5635,14 @@ def pick_mode() -> str:
     """First-screen picker: consumer vs advanced.
 
     Every launch starts here so a non-technical
-    user lands in a four-question flow with safe defaults, and a power
+    user lands in a six-question flow with safe defaults, and a power
     user can opt straight into the full wizard.
     """
     console.print()
     console.print(
         Panel.fit(
             "[bold]How do you want to set this up?[/bold]\n\n"
-            "  consumer  Four questions, safe defaults. About a minute.\n"
+            "  consumer  Six questions, safe defaults. About a minute.\n"
             "  express   A few questions, then turn ON all safe features.\n"
             "  advanced  Pick every model, channel, safety level, budget.",
             border_style="cyan",
@@ -5754,7 +5755,7 @@ def write_consumer_config(
         prepare_first_outcome(first_outcome, str(Path(workdir).expanduser()))
         if first_outcome else None
     )
-    backend = "docker" if _docker_available() else "local"
+    backend = _container_backend()
     # Computer + browser always require explicit opt-in (consumer is
     # never asked). When there's no Docker sandbox to contain it, also
     # deny the host-mutating tools — fail closed on the host. With
@@ -5792,7 +5793,7 @@ def write_consumer_config(
             "mcp_*": "20/60",
         },
         retention=dict(preset["retention"]),
-        persona={"name": "Lightwork", "style": "balanced", "user_name": user_name},
+        persona={"name": "Lightwork", "style": "balanced", "user_name": user_name or "you"},
         web_search_enabled=True,
         governance_profile=profile,
         first_outcome=first_outcome_table,
@@ -5826,7 +5827,7 @@ def run_consumer() -> int:
             "What should we call you?",
             default=os.environ.get("USER") or os.environ.get("USERNAME") or "",
         ).strip()
-        or "you"
+        or ""
     )
 
     profile = pick_governance_profile()
@@ -5876,9 +5877,9 @@ def run_consumer() -> int:
     if keys:
         console.print(
             Panel.fit(
-                (f"[bold yellow]Setup saved, {escape(user_name)}. File work is off.[/bold yellow]\n\n"
+                (f"[bold yellow]{escape(_addressed('Setup saved', user_name))} File work is off.[/bold yellow]\n\n"
                  if backend == "local" else
-                 f"[bold green]Setup complete, {escape(user_name)}.[/bold green]\n\n")
+                 f"[bold green]{escape(_addressed('Setup complete', user_name))}[/bold green]\n\n")
                 + f"Your first task ({outcome.label}, on sample data, waits in {outcome.lands_in}):\n"
                 + f"  [bold]{cli_command(department)}[/bold]\n\n"
                 + (_FILE_WORK_RECOVERY + "\n\n" if backend == "local" else "")
@@ -5891,7 +5892,7 @@ def run_consumer() -> int:
     else:
         console.print(
             Panel.fit(
-                f"[bold yellow]Setup saved without an API key, {escape(user_name)}.[/bold yellow]\n\n"
+                f"[bold yellow]{escape(_addressed('Setup saved without an API key', user_name))}[/bold yellow]\n\n"
                 "Open Lightwork Settings to add a provider key when ready.",
                 border_style="yellow",
             )
@@ -6131,7 +6132,7 @@ def run_express() -> int:
             "What should we call you?",
             default=os.environ.get("USER") or os.environ.get("USERNAME") or "",
         ).strip()
-        or "you"
+        or ""
     )
     profile = pick_governance_profile()
     keys = _consumer_api_key()
@@ -6142,7 +6143,7 @@ def run_express() -> int:
     budget = _consumer_budget()
 
     Path(workdir).expanduser().mkdir(parents=True, exist_ok=True)
-    backend = "docker" if _docker_available() else "local"
+    backend = _container_backend()
     # Express turns on every safe single-user feature; the governance level
     # layers its posture (signed audit, quotas, WORM, signed approvals) on
     # top. Union of two all-True dicts, so profile keys can only ADD.
@@ -6175,7 +6176,7 @@ def run_express() -> int:
                 "code_exec": False,
             },
             advanced={**_EXPRESS_ADVANCED, **preset["advanced"]},
-            persona={"name": "Lightwork", "style": "balanced", "user_name": user_name},
+            persona={"name": "Lightwork", "style": "balanced", "user_name": user_name or "you"},
             web_search_enabled=True,
             self_learning=dict(_EXPRESS_SELF_LEARNING),
             automation_import={"enable": True},
@@ -6210,9 +6211,9 @@ def run_express() -> int:
     if keys:
         console.print(
             Panel.fit(
-                (f"[bold yellow]Setup saved, {escape(user_name)}. File work is off.[/bold yellow]\n\n"
+                (f"[bold yellow]{escape(_addressed('Setup saved', user_name))} File work is off.[/bold yellow]\n\n"
                  if backend == "local" else
-                 f"[bold green]Setup saved, {escape(user_name)}.[/bold green]\n\n")
+                 f"[bold green]{escape(_addressed('Setup saved', user_name))}[/bold green]\n\n")
                 + "Open the dashboard:\n"
                 + "  [bold]maverick dashboard[/bold]   web UI at http://127.0.0.1:8765\n\n"
                 + (_FILE_WORK_RECOVERY + "\n\n" if backend == "local" else "")
@@ -6223,7 +6224,7 @@ def run_express() -> int:
     else:
         console.print(
             Panel.fit(
-                f"[bold yellow]Setup saved without an API key, {escape(user_name)}.[/bold yellow]\n\n"
+                f"[bold yellow]{escape(_addressed('Setup saved without an API key', user_name))}[/bold yellow]\n\n"
                 "Open Lightwork Settings to add a provider key.",
                 border_style="yellow",
             )

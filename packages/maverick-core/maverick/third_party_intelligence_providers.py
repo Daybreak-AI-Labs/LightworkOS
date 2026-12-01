@@ -141,7 +141,7 @@ class ThirdPartyProviderTransport(Protocol):
         path: str,
         query: Mapping[str, str],
         credential: object,
-        maximum_response_bytes: int,  # noqa
+        maximum_response_bytes: int,  # noqa: V107
         timeout_seconds: float,
     ) -> Mapping[str, object]: ...
 

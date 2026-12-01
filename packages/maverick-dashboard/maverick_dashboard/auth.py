@@ -166,6 +166,28 @@ def route_path(connection) -> str:
     return path
 
 
+#: Load-balancer probes. They are authentication-exempt and always answer a
+#: redacted payload about the process, never about a caller, so the per-request
+#: identity, workspace and page-policy work does not apply to them. Doing it
+#: anyway made /livez wait for a free worker thread behind slow requests.
+PROBE_PATHS = frozenset({"/livez", "/readyz", "/healthz"})
+
+
+class _ScopeView:
+    __slots__ = ("scope",)
+
+    def __init__(self, scope: dict) -> None:
+        self.scope = scope
+
+
+def probe_path(scope: dict) -> str | None:
+    """The probe a plain GET or HEAD request asks for, else None."""
+    if scope.get("type") != "http" or scope.get("method") not in ("GET", "HEAD"):
+        return None
+    path = route_path(_ScopeView(scope))
+    return path if path in PROBE_PATHS else None
+
+
 def _self_authenticated_path(path: str) -> bool:
     """Whether a route authenticates itself or bootstraps authentication.
 
@@ -513,7 +535,12 @@ def require_durable_automation_creator(request: Request) -> str:
     )
 
 
-def _pin_tenant_from_principal(request: Request, principal: VerifiedPrincipal) -> None:
+_UNDECIDED = object()
+
+
+def _pin_tenant_from_principal(
+    request: Request, principal: VerifiedPrincipal, choice: object = _UNDECIDED,
+) -> None:
     """Pin per-user isolation or an authorized workspace selection.
 
     HTTP middleware runs before FastAPI dependencies populate
@@ -523,23 +550,59 @@ def _pin_tenant_from_principal(request: Request, principal: VerifiedPrincipal) -
     stored on request state for the outer middleware to clean up after the
     response. Workspace selection is a preference, never a grant: inactive
     tenants and tenants without an effective membership remain unbound.
+
+    ``choice`` is :func:`_tenant_pin_choice`'s answer when the caller already
+    made those file reads off the event loop; the pin itself is set here, in
+    the request's own context.
     """
+    if choice is _UNDECIDED:
+        choice = _tenant_pin_choice(request, principal)
+    if choice is None or getattr(request.state, "tenant_pin_token", None) is not None:
+        return
     try:
-        from maverick.paths import current_tenant_id, set_tenant, tenant_by_user_enabled
+        from maverick.paths import set_tenant
+
+        source, tenant = choice
+        if source == "denied":
+            request.state.workspace_tenant_denied = tenant
+            return
+        request.state.tenant_pin_token = set_tenant(tenant)
+        request.state.workspace_tenant_source = source
+        if source == "principal_selection":
+            request.state.workspace_expected_tenant = tenant
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="tenant isolation policy unavailable",
+        ) from exc
+
+
+def _tenant_pin_choice(request: Request, principal: VerifiedPrincipal) -> tuple[str, str] | None:
+    """Decide the tenant pin: ``(source, tenant)``, ``("denied", tenant)`` or None.
+
+    Reads the configuration, the workspace selection, the tenant roster and
+    the membership, so the request dependency runs it in the thread pool.
+    One decision: its configuration questions share one current read.
+    """
+    with single_read(fresh=True):
+        return _tenant_pin_choice_now(request, principal)
+
+
+def _tenant_pin_choice_now(request: Request, principal: VerifiedPrincipal) -> tuple[str, str] | None:
+    try:
+        from maverick.paths import current_tenant_id, tenant_by_user_enabled
 
         name = getattr(principal, "principal", "")
         if not isinstance(name, str):
             name = ""
         if not name or getattr(request.state, "tenant_pin_token", None) is not None:
-            return
+            return None
         # A process/env/client binding is an operator floor and always outranks
         # an in-app preference.
         if current_tenant_id() is not None:
-            return
+            return None
         if tenant_by_user_enabled():
-            request.state.tenant_pin_token = set_tenant(f"api:{name}")
-            request.state.workspace_tenant_source = "principal_isolation"
-            return
+            return "principal_isolation", f"api:{name}"
 
         from maverick.tenant.registry import is_active
 
@@ -551,7 +614,7 @@ def _pin_tenant_from_principal(request: Request, principal: VerifiedPrincipal) -
         # selection is irrelevant to the key. Membership is still re-checked.
         selected = str(bound or "") or workspace_tenants.get_selection(name)
         if not selected:
-            return
+            return None
         if not is_active(selected) or not workspace_tenants.principal_can_select(
             name, selected
         ):
@@ -563,11 +626,8 @@ def _pin_tenant_from_principal(request: Request, principal: VerifiedPrincipal) -
                     detail="This API key's workspace is paused or its owner is no longer a "
                            "member of it. Ask a workspace administrator.",
                 )
-            request.state.workspace_tenant_denied = selected
-            return
-        request.state.tenant_pin_token = set_tenant(selected)
-        request.state.workspace_tenant_source = "principal_selection"
-        request.state.workspace_expected_tenant = selected
+            return "denied", selected
+        return "principal_selection", selected
     except HTTPException:
         raise
     except Exception as exc:
@@ -596,6 +656,29 @@ def is_dashboard_admin(principal: str) -> bool:
     """
     from maverick.suite_grants import is_admin_principal
     return is_admin_principal(principal)
+
+
+def is_installation_admin(principal: str | None) -> bool:
+    """A configured dashboard admin, or this installation's own ready local owner.
+
+    For the gates that change the installation itself (agents, specialists,
+    roles). The person who set up a self-hosted Lightwork administers it, but
+    first-run owner setup never writes the ``[dashboard] admins`` list, so a
+    roster-only gate left the owner unable to edit any agent. Unlike
+    :func:`is_dashboard_admin` this grants no view of other people's tasks and
+    no bypass of department scoping; callers still check the admin permission
+    and that the caller is not department-scoped."""
+    if not principal:
+        return False
+    if is_dashboard_admin(principal):
+        return True
+    from . import local_owner
+
+    try:
+        row = local_owner._read()
+    except Exception:  # an unreadable claim never grants anything
+        return False
+    return bool(row) and row.get("status") == "ready" and principal == "user:" + row["email"]
 
 
 def global_role_for_principal(principal: str | None) -> str | None:
@@ -967,11 +1050,13 @@ def domain_suites_checker(request: Request):
 
     grants: list = []  # Read on first need; ``None`` (unrestricted) must stay distinct from unread.
 
-    def allowed(domain: str | None) -> bool:
+    def allowed(domain: str | None, profile=None) -> bool:
+        # ``profile``: the pack as the caller's listing already read it, so a
+        # listing does not resolve the whole catalogue once per pack.
         if not domain:
             return True
         try:
-            for suite in suites_for_domain(domain):
+            for suite in suites_for_domain(domain, profile):
                 if not grants:
                     grants.append(caller_suites(request))
                 if suite is not None and grants[0] is not None and suite not in grants[0]:
@@ -1044,7 +1129,7 @@ def can_access_goal_principal(principal: str | None, goal) -> bool:
     return getattr(goal, "owner", "") == principal
 
 
-def _goal_read_policy(request: Request, goal) -> bool:
+def _goal_read_policy(request: Request, goal, *, domain_allowed=None) -> bool:
     """Whether the caller may read/mutate ``goal``.
 
     Ownership grants normal access. A named administrator needs an independent
@@ -1052,8 +1137,14 @@ def _goal_read_policy(request: Request, goal) -> bool:
     A read approval never grants mutation or publishing authority. A current
     department grant is also required for a specialist-owned goal, including
     when the specialist's pack was removed after the goal was created.
+
+    ``domain_allowed``: a :func:`domain_suites_checker` for this request, so a
+    listing reads the caller's grants once; the answer is the same.
     """
-    if goal is None or not domain_suites_allowed(request, getattr(goal, "domain", None)):
+    if goal is None:
+        return False
+    domain = getattr(goal, "domain", None)
+    if not (domain_allowed(domain) if domain_allowed is not None else domain_suites_allowed(request, domain)):
         return False
     principal = _authorization_principal(request)
     if getattr(request.state, "paired_device_id", None):
@@ -1069,9 +1160,13 @@ def _goal_read_policy(request: Request, goal) -> bool:
                                      resource_kind="goal", resource_id=str(goal.id))
 
 
-def can_access_goal(request: Request, goal) -> bool:
-    """A copied conversation keeps every original source's current access rules."""
-    if not _goal_read_policy(request, goal):
+def can_access_goal(request: Request, goal, *, world=None, domain_allowed=None) -> bool:
+    """A copied conversation keeps every original source's current access rules.
+
+    A listing may pass the world it already holds and one
+    :func:`domain_suites_checker`; each goal is still checked in full.
+    """
+    if not _goal_read_policy(request, goal, domain_allowed=domain_allowed):
         return False
     from maverick.attachments import AttachmentRejected
     from maverick.chat_message_actions import require_copy_sources
@@ -1080,11 +1175,11 @@ def can_access_goal(request: Request, goal) -> bool:
     from ._shared import _world
 
     def authorize(source):
-        if not _goal_read_policy(request, source):
+        if not _goal_read_policy(request, source, domain_allowed=domain_allowed):
             raise PermissionError("A copied source is unavailable to this account.")
 
     try:
-        require_copy_sources(_world(), goal.id, authorize=authorize)
+        require_copy_sources(world if world is not None else _world(), goal.id, authorize=authorize)
     except (PermissionError, SourceContextUnavailable, AttachmentRejected):
         return False
     return True
@@ -1508,16 +1603,18 @@ def _enforce_workspace_policies(connection, principal) -> None:
     """Policies that need the caller's workspace: its allowed addresses and
     its second-factor requirement (the workspace's config overlay is active
     once the tenant is pinned). Sign-in bootstrap and sign-out paths are
-    skipped so a refused session can still end itself."""
+    skipped so a refused session can still end itself. One gate: both read
+    the current configuration once (``single_read(fresh=True)``)."""
     path = route_path(connection)
     if _self_authenticated_path(path):
         return
     from .ip_allowlist import BLOCKED_MESSAGE, workspace_allows
     from .mfa_policy import enforce_session_policy
 
-    if not workspace_allows(connection):
-        raise HTTPException(status_code=403, detail=BLOCKED_MESSAGE)
-    enforce_session_policy(principal)
+    with single_read(fresh=True):
+        if not workspace_allows(connection):
+            raise HTTPException(status_code=403, detail=BLOCKED_MESSAGE)
+        enforce_session_policy(principal)
 
 
 def _bind_principal(connection, principal):
@@ -1527,14 +1624,14 @@ def _bind_principal(connection, principal):
     return principal
 
 
-def _bind_identity(connection, principal) -> bool:
+def _bind_identity(connection, principal, pin_choice: object = _UNDECIDED) -> bool:
     """Set the identity and tenant pin; True when workspace policies apply."""
     if connection is None or principal is None:
         return False
     connection.state.principal = principal
     from .device_pairing import bind as bind_device
     if not bind_device(connection, principal):
-        _pin_tenant_from_principal(connection, principal)
+        _pin_tenant_from_principal(connection, principal, pin_choice)
     return True
 
 
@@ -1597,9 +1694,17 @@ async def require_principal_in_request_context(
     lifecycle are checked on every verification; tenant selection/membership is
     resolved at binding, so cached keys never become an authorization grant.
     """
+    if request is not None and probe_path(getattr(request, "scope", None) or {}):
+        return None  # a probe answers for the process, never for a caller
     principal = await _verify_off_loop(request, websocket)
     connection = request if request is not None else websocket
-    if _bind_identity(connection, principal):
+    pin_choice: object = _UNDECIDED
+    if (connection is not None and principal is not None
+            and getattr(connection.state, "paired_device_verified", False) is not True):
+        # The workspace selection, roster and membership are file reads: decide
+        # in the thread pool, then pin in this request's own context.
+        pin_choice = await run_in_threadpool(_tenant_pin_choice, connection, principal)
+    if _bind_identity(connection, principal, pin_choice):
         # The policies read the configuration (the workspace's overlay once the
         # tenant is pinned, which the thread's copied context carries): keep
         # that file I/O off the event loop.

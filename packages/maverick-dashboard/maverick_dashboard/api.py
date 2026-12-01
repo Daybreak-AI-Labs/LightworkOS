@@ -18,6 +18,7 @@ import secrets
 import stat
 import threading
 import time
+import weakref
 from typing import NoReturn
 
 from fastapi import (
@@ -31,7 +32,11 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from maverick.governed_records import RecordConflict
+from maverick.governed_records import (
+    GovernedRecordBackendError,
+    GovernedRecordCapacityError,
+    RecordConflict,
+)
 from maverick.runner import (
     DEFAULT_MAX_DOLLARS,
     DEFAULT_MAX_WALL_SECONDS,
@@ -324,6 +329,7 @@ from .module_activation import (
     module_activation_enabled as module_activation_enabled,
 )
 from .product_errors import next_action, product_error
+from .store_failures import log_store_failure
 
 log = logging.getLogger(__name__)
 
@@ -383,12 +389,41 @@ def _require_halt_permission(request: Request) -> bool:
 
 
 _PERF_SLA_CACHE_TTL_SECONDS = 60.0
-_PERF_SLA_LOCK = asyncio.Lock()
+_PERF_SLA_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
 _PERF_SLA_CACHE: tuple[float, list[dict], str | None] | None = None
 _PERF_HISTORY_MAX_FILES = 128
 _COMPLIANCE_PACKET_CACHE_TTL_SECONDS = 60.0
-_COMPLIANCE_PACKET_LOCK = asyncio.Lock()
+_COMPLIANCE_PACKET_CACHE_MAX_ENTRIES = 64
+_COMPLIANCE_PACKET_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
 _COMPLIANCE_PACKET_CACHE: dict[tuple[str, str], tuple[float, str]] = {}
+
+
+def _loop_lock(
+    locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock],
+) -> asyncio.Lock:
+    """Return an ``asyncio.Lock`` bound to the currently running event loop."""
+    loop = asyncio.get_running_loop()
+    lock = locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        locks[loop] = lock
+    return lock
+
+
+def _prune_ttl_cache(cache: dict, now: float, ttl: float, max_entries: int) -> None:
+    """Evict expired entries and bound ``cache`` to ``max_entries`` oldest-first."""
+    for key, entry in list(cache.items()):
+        if now - entry[0] >= ttl:
+            cache.pop(key, None)
+    overflow = len(cache) - max_entries
+    if overflow > 0:
+        oldest = sorted(cache.items(), key=lambda item: item[1][0])[:overflow]
+        for key, _entry in oldest:
+            cache.pop(key, None)
 
 
 def _active_cache_context() -> tuple[str, str]:
@@ -1312,15 +1347,17 @@ def task_limit_ceilings() -> dict[str, float]:
 
     The rule a stopped task's attempt limit follows: an operator-set
     ceiling (Settings or ``[budget]``), else the REST upper bound. So a
-    person's own limit can narrow the workspace's limit, never pass it.
+    person's own limit can narrow the workspace's limit, never pass it. An
+    operator ceiling above the REST bound is not lowered to it: a task with
+    no limit of its own runs under that ceiling, so a smaller "most you can
+    set" would contradict the limit the task actually stops at.
     """
     from maverick import runner
 
     dollars = runner.configured_goal_ceiling_dollars()
     seconds = runner.configured_goal_ceiling_wall_seconds()
-    return {"max_dollars": _REST_GOAL_MAX_DOLLARS if dollars is None else min(dollars, _REST_GOAL_MAX_DOLLARS),
-            "max_wall_seconds": (_REST_GOAL_MAX_WALL_SECONDS if seconds is None
-                                 else min(seconds, _REST_GOAL_MAX_WALL_SECONDS))}
+    return {"max_dollars": _REST_GOAL_MAX_DOLLARS if dollars is None else dollars,
+            "max_wall_seconds": _REST_GOAL_MAX_WALL_SECONDS if seconds is None else seconds}
 
 
 def person_task_limits(max_dollars: str = "", max_minutes: str = "") -> dict[str, float]:
@@ -2592,18 +2629,30 @@ async def _estate_call(func, *args, not_found: str = "no such record",
                        **kwargs):
     """One error contract for the estate registers' endpoints: run the
     module call in the threadpool and map RecordConflict -> 409,
-    KeyError -> 404, ValueError/RuntimeError -> 422. HTTPExceptions
-    (from nested guards) pass through untouched."""
+    KeyError -> 404, a record store that cannot open (a refused database
+    login, no shared encryption key) -> 503, ValueError/RuntimeError -> 422.
+    HTTPExceptions (from nested guards) pass through untouched."""
     try:
         return await run_in_threadpool(func, *args, **kwargs)
     except HTTPException:
         raise
     except RecordConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except GovernedRecordBackendError as exc:
+        if isinstance(exc, GovernedRecordCapacityError):
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        log_store_failure(log, exc)
+        raise HTTPException(status_code=503, detail=_RECORDS_UNAVAILABLE) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=not_found) from exc
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+_RECORDS_UNAVAILABLE = (
+    "These records cannot be opened right now. Ask whoever installed Lightwork to check "
+    "its database and encryption settings."
+)
 
 
 def _vendor_management_or_403():
@@ -5457,6 +5506,7 @@ async def download_goal_attachment(
     request: Request,
     goal_id: int,
     attachment_id: int,
+    revision: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
 ) -> Response:
     """Serve one stored attachment back to the browser (goal-page panel).
 
@@ -5473,6 +5523,8 @@ async def download_goal_attachment(
     match = next((a for a in w.list_attachments(goal_id) if a.id == attachment_id), None)
     if match is None:
         raise HTTPException(status_code=404, detail="no such attachment")
+    if revision is not None and not hmac.compare_digest(match.sha256, revision):
+        raise HTTPException(status_code=409, detail="This saved file revision is unavailable.")
     from pathlib import Path as _Path
 
     path = _Path(match.path)
@@ -5482,15 +5534,16 @@ async def download_goal_attachment(
 
         fetched = await run_in_threadpool(s3_fetch, goal_id, path.name)
         if fetched is None:
-            raise HTTPException(status_code=410, detail="attachment bytes not on this host")
+            raise HTTPException(status_code=410, detail="This attachment is no longer available to download.")
         path = fetched
     from maverick.attachments import is_sealed_file, read_bytes
     headers = {
         "Content-Disposition": _attachment_content_disposition(match.filename),
         "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
     }
     media_type = match.mime or "application/octet-stream"
-    if not await run_in_threadpool(is_sealed_file, path):
+    if revision is None and not await run_in_threadpool(is_sealed_file, path):
         return FileResponse(path, media_type=media_type, headers=headers)
     from .decrypt_budget import BUDGET, DecryptBusy
 
@@ -5499,6 +5552,10 @@ async def download_goal_attachment(
         # released, so a sealed attachment is decrypted in full, never
         # streamed; a shared budget bounds how many are held at once.
         with BUDGET.reserve(2 * path.stat().st_size):
+            if revision is not None:
+                from maverick.attachments import read_recorded_bytes
+
+                return read_recorded_bytes(path, size=match.size_bytes, sha256=revision)
             return read_bytes(path)
 
     try:
@@ -5509,7 +5566,13 @@ async def download_goal_attachment(
             detail="Several large files are being prepared right now. Try again in a minute.",
         ) from exc
     except Exception as exc:
-        raise HTTPException(status_code=409, detail="attachment could not be opened here") from exc
+        detail = "This saved file revision is unavailable." if revision is not None else "attachment could not be opened here"
+        raise HTTPException(status_code=409, detail=detail) from exc
+    if revision is not None:
+        current = w.get_goal(goal_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="no such goal")
+        assert_goal_access(request, current)
     return Response(content=content, media_type=media_type, headers=headers)
 
 
@@ -6534,6 +6597,7 @@ _TOOL_INDEX_CACHE: list[dict] | None = None
 _TOOL_SCHEMA_CACHE: dict[str, dict] | None = None
 _TOOL_CATALOG_CACHE: dict[str, tuple[float, list[dict], dict[str, dict]]] = {}
 _TOOL_CATALOG_TTL_SECONDS = 30.0
+_TOOL_CATALOG_MAX_ENTRIES = 256
 _TOOL_INDEX_LOCK = threading.Lock()
 
 
@@ -6595,7 +6659,14 @@ def _live_tool_index(
 
     idx, schemas = project_tools(live)
     with _TOOL_INDEX_LOCK:
-        _TOOL_CATALOG_CACHE[scope] = (time.monotonic(), idx, schemas)
+        updated_at = time.monotonic()
+        _TOOL_CATALOG_CACHE[scope] = (updated_at, idx, schemas)
+        _prune_ttl_cache(
+            _TOOL_CATALOG_CACHE,
+            updated_at,
+            _TOOL_CATALOG_TTL_SECONDS,
+            _TOOL_CATALOG_MAX_ENTRIES,
+        )
     return idx
 
 
@@ -7256,10 +7327,20 @@ def _learned_snapshot(limit: int = 50, *, include_pending_items: bool = False, r
         "generated_tools": tools,
         "harness": harness,
         "harness_enabled": harness_enabled,
+        "self_learning_enabled": _self_learning_on(),
         "pending_corpus": {k: len(v) for k, v in pending.items()},
         "pending_items": pending if include_pending_items else {},
         "transfer_memory": _transfer_memory(),
     }
+
+
+def _self_learning_on() -> bool:
+    try:
+        from maverick import self_learning
+
+        return bool(self_learning.enabled())
+    except Exception:  # an unreadable switch reads as off: the page offers the control
+        return False
 
 
 def _pending_corpus_items() -> dict[str, list[dict]]:
@@ -7685,10 +7766,14 @@ def _security_register_snapshot() -> dict:
         if cached is not None and now - cached[0] < _SECURITY_REGISTER_CACHE_TTL_SECONDS:
             return cached[1]
         snapshot = _security_register_snapshot_uncached()
-        _security_register_cache[cache_key] = (time.monotonic(), snapshot)
-        for key, (created_at, _value) in list(_security_register_cache.items()):
-            if time.monotonic() - created_at >= _SECURITY_REGISTER_CACHE_TTL_SECONDS:
-                _security_register_cache.pop(key, None)
+        updated_at = time.monotonic()
+        _security_register_cache[cache_key] = (updated_at, snapshot)
+        _prune_ttl_cache(
+            _security_register_cache,
+            updated_at,
+            _SECURITY_REGISTER_CACHE_TTL_SECONDS,
+            64,
+        )
         return snapshot
 
 
@@ -7801,6 +7886,36 @@ def _ensure_local_halt_fail_safe(
         return "re-armed"
 
 
+def _halt_workspace_audit(*, operation: str, actor: str, scope: str, reason: str) -> None:
+    """Also show a completed stop or release in the acting workspace's log.
+
+    The deployment-wide record above is the control-plane authority. Without
+    this copy, the workspace's Activity log (what a person searches) had no
+    trace that anyone engaged or released the emergency stop.
+    """
+    from maverick.audit import (
+        AuditRefused,
+        EventKind,
+        audit_event,
+        default_audit_log,
+        global_audit_log,
+    )
+
+    try:
+        if getattr(default_audit_log(), "audit_dir", None) == getattr(global_audit_log(), "audit_dir", None):
+            return  # one chain: the deployment record is already this log's row
+        # ``status`` is one of the fields the Activity log may show; the
+        # reason is recorded but stays out of the summary view like any text.
+        audit_event(EventKind.HALT, agent="dashboard", actor=actor, operation=operation,
+                    status="released" if operation == "clear-halt" else "engaged",
+                    scope=scope, reason=reason, detail=reason)
+    except AuditRefused:
+        # The stop itself is already applied and its deployment record governs.
+        log.warning("workspace copy of the emergency stop record was refused", exc_info=True)
+    except Exception:  # pragma: no cover -- audit_event is already fail-soft
+        log.warning("workspace copy of the emergency stop record failed", exc_info=True)
+
+
 def _halt_control_audit(
     *,
     operation: str,
@@ -7823,6 +7938,8 @@ def _halt_control_audit(
         reason,
         fallback="operator requested HALT state change",
     )
+    if result == "succeeded":
+        _halt_workspace_audit(operation=operation, actor=actor, scope=scope, reason=bounded_reason)
     return audit_event(
         EventKind.CONTROL_PLANE_ACTION,
         agent="control_plane",
@@ -8630,10 +8747,16 @@ def edit_deliverable(request: Request, goal_id: int, payload: DeliverableEditIn)
     assert_goal_access(request, g)
     from maverick.goal_mutations import GoalMutationConflict, edit_result
 
+    if payload.final_attachment_id is not None:
+        from .deliverable_policy import goal_gate
+
+        if goal_gate(g.domain) is not None:
+            raise HTTPException(status_code=409, detail="This task uses a separate review process for its files.")
     revised = payload.text or ""
     try:
         receipt = edit_result(w, goal_id, text=revised, expected_updated_at=payload.expected_updated_at,
-                              operation_id=payload.operation_id, actor=caller_principal(request) or "local administrator")
+                              operation_id=payload.operation_id, actor=caller_principal(request) or "local administrator",
+                              final_attachment_id=payload.final_attachment_id)
     except GoalMutationConflict as exc:
         current = w.get_goal(goal_id)
         raise HTTPException(status_code=409, detail={"message": str(exc),
@@ -10672,8 +10795,10 @@ def _probe_container_daemon(binary: str) -> dict:
     # CLI plugin's metadata command first, as ``docker info`` does (about 80
     # ms against 20 here, more with Docker Desktop's plugins); both fail the
     # same way when the daemon is unreachable.
+    # Podman's info has no ServerVersion (that is Docker's field), and the
+    # template error made every working Podman read as not running.
     query = (["version", "--format", "{{.Server.Version}}"] if binary == "docker"
-             else ["info", "--format", "{{.ServerVersion}}"])
+             else ["info", "--format", "{{.Version.Version}}"])
     try:
         proc = subprocess.run(  # noqa: S603 -- fixed argv, no shell
             [path, *query],
@@ -11005,8 +11130,9 @@ async def copilot_endpoint(request: Request, payload: CopilotIn, response: Respo
     page. Answers product questions grounded in the page the user is on.
     A closed, deterministic page guide works without a provider; a configured
     provider adds unverified conversational guidance using the same server-owned
-    context as prompt material. Read-only by design: it explains and points, it
-    never acts."""
+    context as prompt material. Read-only by default: it explains and points;
+    opt-in governed actions run through ``copilot_operations`` under the same
+    authorization and current-state checks as the direct UI."""
     require_permission(request, "view")
     from starlette.concurrency import run_in_threadpool as run_detail_in_threadpool
 
@@ -11069,15 +11195,18 @@ async def copilot_endpoint(request: Request, payload: CopilotIn, response: Respo
 
     # A detail URL identifies one current record. Never send its authorized
     # name, status or stop explanation to a model or later guide history.
-    if is_detail_page and (detail_reply := _copilot_detail_reply(
-        request, msg, permissions, context, record_context,
-    )) is not None:
-        return detail_reply
-
     # Exact read questions use live, request-authorized native records. Their
     # contents stay on this server; no model receives private tasks or reviews.
     from .copilot_live_state import answer as live_answer
     from .copilot_live_state import intent as live_intent
+
+    # A task's cost is a live read even on its own page; the page guide
+    # describes the task but holds no spending record.
+    live_reads = {"task_cost", "task_files", "task_schedules"}
+    if is_detail_page and live_intent(msg) not in live_reads and (detail_reply := _copilot_detail_reply(
+        request, msg, permissions, context, record_context,
+    )) is not None:
+        return detail_reply
 
     if live_intent(msg) is not None:
         live = await run_in_threadpool(live_answer, request, msg, payload.page,
@@ -11119,10 +11248,15 @@ async def copilot_endpoint(request: Request, payload: CopilotIn, response: Respo
             result["model_route_reason"] = reason
         return guide_result(result)
 
+    from . import copilot_settings
+
+    setting_hints: list[dict] = []
+
     def _turn() -> str:
         from maverick.budget import Budget
         from maverick.llm import LLM, model_for_role
 
+        setting_hints.extend(copilot_settings.hints(request, msg))
         llm = LLM(model_for_role("orchestrator"))
         budget = Budget(max_dollars=0.25, max_output_tokens=1500, max_tool_calls=0)
         context_lines = "\n".join(
@@ -11133,8 +11267,9 @@ async def copilot_endpoint(request: Request, payload: CopilotIn, response: Respo
                 "Boundaries: " + " | ".join(context.boundaries),
                 "Next steps: " + " | ".join(context.next_steps),
                 "Caller authorized permissions: " + " | ".join(sorted(permissions)),
+                copilot_settings.context_line(setting_hints),
             )
-        )
+        ).rstrip()
         system = (
             "You are the Lightwork copilot -- a concise in-app guide for a "
             "governed AI-workforce and assurance platform. The following page "
@@ -11198,7 +11333,7 @@ async def copilot_endpoint(request: Request, payload: CopilotIn, response: Respo
     qualified_reply = sanitize_model_reply(
         f"I haven't changed anything in Lightwork. Here's my answer: {safe_reply}"
     )
-    return guide_result({
+    return guide_result(copilot_settings.with_link({
         "reply": qualified_reply,
         "mode": "model",
         "model_output_verified": False,
@@ -11207,7 +11342,7 @@ async def copilot_endpoint(request: Request, payload: CopilotIn, response: Respo
             "check the page before you act on it."
         ),
         "page_context": public_context(context, permissions),
-    })
+    }, setting_hints, safe_reply))
 
 
 def _agent_action_errors(name: str, payload: AgentOverrideIn) -> list[str]:
@@ -11382,7 +11517,11 @@ def validate_agent_override(request: Request, name: str, payload: AgentOverrideI
         errors.extend(_agent_action_errors(name, payload))
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Available actions could not be checked. Try again shortly.") from exc
-    return {"ok": not errors, "errors": errors, "warnings": warnings}
+    from .workforce_ops_api import _finding
+
+    # The page shows plain words; the lint's own text stays for API callers.
+    notes = list(dict.fromkeys(_finding(warning) for warning in warnings))
+    return {"ok": not errors, "errors": errors, "warnings": warnings, "notes": notes}
 
 
 @router.post("/agents/{name}/override")
@@ -11496,6 +11635,7 @@ def _require_jd_hiring() -> None:
 def _scoped_jd_matches(request: Request, jd_text: str, k: int) -> dict:
     from maverick.domain import available_domains, suites_for_domain
     from maverick.domain_edit import workflow_readiness
+    from maverick.domain_router import semantic_pending
     from maverick.jd_hiring import match_jd
 
     from .plain_labels import pack_display_name
@@ -11512,7 +11652,9 @@ def _scoped_jd_matches(request: Request, jd_text: str, k: int) -> dict:
             for name, profile in domains.items()
             if suites_for_domain(name, profile) <= allowed
         }
-    matches = match_jd(jd_text, k=k, domains=domains)
+    # The page never waits for the meaning-based index; the first build of it
+    # took 33 s live. It says when matches use shared words only.
+    matches = match_jd(jd_text, k=k, domains=domains, wait=False)
     rows = []
     for match in matches:
         profile = domains.get(match.name)
@@ -11527,7 +11669,7 @@ def _scoped_jd_matches(request: Request, jd_text: str, k: int) -> dict:
             "display_name": pack_display_name(match.name, profile.persona, profile.description),
             "readiness": readiness,
         })
-    return {"matches": rows}
+    return {"matches": rows, "semantic_pending": semantic_pending(domains)}
 
 
 @router.post("/agents/jd/match")
@@ -12227,17 +12369,21 @@ async def compliance_packet_download(request: Request) -> Response:
     if cached is not None and now - cached[0] < _COMPLIANCE_PACKET_CACHE_TTL_SECONDS:
         body = cached[1]
     else:
-        async with _COMPLIANCE_PACKET_LOCK:
+        async with _loop_lock(_COMPLIANCE_PACKET_LOCKS):
             now = time.monotonic()
             cached = _COMPLIANCE_PACKET_CACHE.get(cache_key)
             if cached is not None and now - cached[0] < _COMPLIANCE_PACKET_CACHE_TTL_SECONDS:
                 body = cached[1]
             else:
                 body = await run_in_threadpool(_build_compliance_packet_body)
-                _COMPLIANCE_PACKET_CACHE[cache_key] = (time.monotonic(), body)
-                for key, (created_at, _value) in list(_COMPLIANCE_PACKET_CACHE.items()):
-                    if time.monotonic() - created_at >= _COMPLIANCE_PACKET_CACHE_TTL_SECONDS:
-                        _COMPLIANCE_PACKET_CACHE.pop(key, None)
+                updated_at = time.monotonic()
+                _COMPLIANCE_PACKET_CACHE[cache_key] = (updated_at, body)
+                _prune_ttl_cache(
+                    _COMPLIANCE_PACKET_CACHE,
+                    updated_at,
+                    _COMPLIANCE_PACKET_CACHE_TTL_SECONDS,
+                    _COMPLIANCE_PACKET_CACHE_MAX_ENTRIES,
+                )
     return Response(
         content=body,
         media_type="application/json",
@@ -12463,6 +12609,13 @@ def _held_for_undo(world, approval_id: int) -> bool:
         return False
 
 
+def _decider_name(principal) -> str:
+    """Who decided, as a person reads it: never the raw sign-in identifier."""
+    from .identity_format import humanize_principal
+
+    return humanize_principal(principal).name
+
+
 def _approval_decision_response(world, event, audit_delivered: bool) -> Response:
     """Make pending-vs-effective state explicit at the HTTP boundary."""
     try:
@@ -12488,7 +12641,7 @@ def _approval_decision_response(world, event, audit_delivered: bool) -> Response
         "X-Lightwork-Approval-Count": str(state.get("approved_count", 0)),
         "X-Lightwork-Approval-Required": str(state.get("approvals_required", 1)),
         "X-Lightwork-Decided-By": (
-            str(event.decided_by).encode("ascii", "backslashreplace").decode("ascii")
+            _decider_name(event.decided_by).encode("ascii", "backslashreplace").decode("ascii")
         ),
     }
     if audit_delivered and approval_status != "pending" and _held_for_undo(world, event.approval_id):
@@ -12764,8 +12917,12 @@ def requested_approval_history(request: Request, before_id: int | None = None) -
     # SQLite and Postgres both refuse an integer past 64 bits: a plain 422, not a 500.
     if before_id is not None and not 0 < before_id <= 2**63 - 1:
         raise HTTPException(status_code=422, detail="before_id must be a positive signed 64-bit approval ID")
+    from .approval_labels import action_label
+    from .person_names import labeler
+
     world = _world()
     who = _supervisor(request)
+    person = labeler(request)
     cursor = " AND id < ?" if before_id is not None else ""
     cursor_values = (before_id,) if before_id is not None else ()
     rows = world.tenant_query("SELECT id FROM approvals WHERE requested_by=? AND {tenant_exact:tenant_id}"
@@ -12782,12 +12939,16 @@ def requested_approval_history(request: Request, before_id: int | None = None) -
         card = context["cards"].get(approval.id)
         def text(value):
             return redact(str(value or ""))[0]
-        result.append({"id": approval.id, "action": context["approval_actions"][approval.id],
+        result.append({"id": approval.id, "action": action_label(context["approval_actions"][approval.id], card),
                        "summary": text(context["approval_details"][approval.id]), "status": approval.status,
-                       "decided_by": text(approval.decided_by), "decided_at": approval.decided_at,
+                       "decided_by": text(approval.decided_by),
+                       "decided_by_name": person(approval.decided_by) if approval.decided_by else "",
+                       "decided_at": approval.decided_at,
                        "expires_at": card.get("expires_at") if card else None,
                        "before": text(card["preview"]["before"]) if card else "",
-                       "after": text(card["preview"]["after"]) if card else "",
+                       # A denied request never ran; its card's "after" is only what approval would have allowed.
+                       "after": ("The reviewed operation did not run, because this request was denied."
+                                 if card and approval.status == "denied" else text(card["preview"]["after"]) if card else ""),
                        "goal_id": approval.goal_id,
                        "execution": "Current task state: " + goal.status if goal else "No task execution outcome is attached to this decision."})
     return {"items": result, "has_more": len(rows) > 50,
@@ -13122,6 +13283,10 @@ def run_fleet_agent(
     return {"goal_id": goal_id, "principal": agent_principal, "role": agent.role}
 
 
+_TEAM_NAME_RULE = ("A team name starts with a letter or number and uses only letters, numbers, "
+                   "dashes or underscores (up to 64 characters).")
+
+
 @router.post("/fleets", status_code=201)
 async def create_fleet(request: Request, payload: FleetCreateIn) -> dict:
     """Create (or replace) a fleet from the operator console, owned by the caller.
@@ -13135,11 +13300,15 @@ async def create_fleet(request: Request, payload: FleetCreateIn) -> dict:
     # fleet, not WHETHER the role may write one. A read-only viewer must be 403'd
     # (otherwise it could self-own a fleet here and then run it).
     require_permission(request, "operate")
-    from maverick.capability import configured_roles
+    # A team made outside every workspace could never run (work needs one).
+    from ._shared import require_workspace_for_work
+
+    require_workspace_for_work()
+    from maverick.capability import agent_role_known, configured_roles
     from maverick.fleet import Fleet, FleetAgent, load_fleet, save_fleet, valid_name
 
     if not valid_name(payload.name):
-        raise HTTPException(status_code=400, detail="invalid fleet name")
+        raise HTTPException(status_code=400, detail=_TEAM_NAME_RULE)
     agents = tuple(
         FleetAgent(
             name=a.name.strip(),
@@ -13150,19 +13319,30 @@ async def create_fleet(request: Request, payload: FleetCreateIn) -> dict:
         if a.name.strip()
     )
     configured = configured_roles()
+    seen: set[str] = set()
     for a in agents:
         if not valid_name(a.name):
-            raise HTTPException(status_code=400, detail=f"invalid agent name: {a.name!r}")
+            raise HTTPException(status_code=400, detail=f"{a.name!r} can't be used as an agent name. Start with a letter or number and use only letters, numbers, dashes or underscores.")
+        if a.name.casefold() in seen:
+            raise HTTPException(status_code=400, detail=f"two agents are named {a.name!r}; give each agent its own name")
+        seen.add(a.name.casefold())
         if not a.role:
-            raise HTTPException(status_code=400, detail=f"missing role for agent: {a.name!r}")
-        if configured and a.role not in configured:
-            raise HTTPException(status_code=400, detail=f"unknown role for agent: {a.name!r}")
+            raise HTTPException(status_code=400, detail=f"Choose a role for the agent {a.name!r}.")
+        # A role nobody defined used to save and then run with its owner's whole
+        # grant. Only a configured role or one of the page's built-in roles.
+        if (configured and a.role not in configured) or not agent_role_known(a.role):
+            raise HTTPException(status_code=400, detail=f"The agent {a.name!r} has a role Lightwork doesn't know ({a.role!r}). Choose one of the listed roles.")
 
     principal = caller_principal(request)
     owner = principal or ""
     existing = load_fleet(payload.name)
     if existing is not None and existing.owner != owner:
         raise HTTPException(status_code=404, detail="no such fleet")
+    if existing is not None:
+        # Creating used to replace the team silently, dropping its agents.
+        raise HTTPException(status_code=409, detail=(
+            f"A team called {payload.name} already exists. Choose another name, "
+            "or add agents to that team."))
 
     try:
         save_fleet(Fleet(name=payload.name, owner=owner, agents=agents))
@@ -13181,17 +13361,29 @@ async def add_fleet_agent(request: Request, fleet_name: str, payload: FleetAgent
     must cover the pack's suite — the same kernel gate department deploys use.
     """
     require_permission(request, "operate")
+    # The same rules as creating a team here: it may create one.
+    from ._shared import require_workspace_for_work
+
+    require_workspace_for_work()
+    from maverick.capability import agent_role_known, configured_roles
     from maverick.domain import suites_for_domain
     from maverick.fleet import load_fleet, valid_name
     from maverick.jd_hiring import add_pack_to_fleet
     from maverick.suite_grants import DepartmentAccessError, ensure_suite_allowed
 
     if not valid_name(fleet_name):
-        raise HTTPException(status_code=400, detail="invalid fleet name")
+        raise HTTPException(status_code=400, detail=_TEAM_NAME_RULE)
     principal = caller_principal(request)
     existing = load_fleet(fleet_name)
     if existing is not None and existing.owner != (principal or ""):
         raise HTTPException(status_code=404, detail="no such fleet")
+    # After the owner check, so a refusal never reveals someone else's team.
+    role = (payload.role or "").strip()
+    if role:
+        configured = configured_roles()
+        if (configured and role not in configured) or not agent_role_known(role):
+            raise HTTPException(status_code=400, detail=(
+                f"Lightwork doesn't know the role {role!r}. Choose one of the listed roles."))
     try:
         for suite in suites_for_domain(payload.pack):
             ensure_suite_allowed(principal, suite)
@@ -13200,7 +13392,7 @@ async def add_fleet_agent(request: Request, fleet_name: str, payload: FleetAgent
     owner = existing.owner if existing is not None else (principal or "")
     try:
         fleet = await run_in_threadpool(
-            lambda: add_pack_to_fleet(payload.pack, fleet_name, owner, role=payload.role)
+            lambda: add_pack_to_fleet(payload.pack, fleet_name, owner, role=role or None)
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -13464,7 +13656,7 @@ async def _cached_perf_sla() -> tuple[list[dict], str | None]:
         if now < expires_at:
             return rows, error
 
-    async with _PERF_SLA_LOCK:
+    async with _loop_lock(_PERF_SLA_LOCKS):
         now = time.monotonic()
         if _PERF_SLA_CACHE is not None:
             expires_at, rows, error = _PERF_SLA_CACHE

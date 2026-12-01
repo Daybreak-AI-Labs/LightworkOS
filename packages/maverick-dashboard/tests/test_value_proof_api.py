@@ -68,7 +68,8 @@ def test_spend_read_outs_use_the_kernel(client, monkeypatch):
         "top_concentration": 0.5, "observations": ["Most spend went to one task."],
         "top_goals": [{"goal_id": 7, "title": "Quarterly report", "cost": 9.0, "failed": False, "episodes": 2}]})
     out = client.get(API + "/cost-retro").json()
-    assert out["costliest"][0] == {"task": 7, "title": "Quarterly report", "cost": 9.0, "failed": False}
+    assert out["costliest"][0] == {"task": 7, "title": "Quarterly report", "cost": 9.0, "failed": False,
+                                   "result": "Finished"}
     assert out["advice"] == ["Most spend went to one task."]
 
     monkeypatch.setattr(budget_tuner, "recommend_for_world", lambda world, pct, min_samples: {
@@ -80,6 +81,30 @@ def test_spend_read_outs_use_the_kernel(client, monkeypatch):
     reasons = client.get(API + "/failures").json()["reasons"]
     assert reasons == [{"reason": "Hit a spending limit", "count": 2},
                        {"reason": "Sign-in or permission problem", "count": 1}]
+
+
+def test_costliest_tasks_say_how_each_one_ended(client, monkeypatch):
+    """Live goal 43 stopped at its time limit; Spend listed it as Finished."""
+    from maverick.cost import retrospective as retro
+    from maverick_dashboard import app as dash_app
+
+    world = dash_app._world()
+    ids = {}
+    for name, status, result in (
+        ("time", "blocked", "Stopped: this goal hit your time limit (1 minute)."),
+        ("money", "blocked", "Stopped: this goal hit your spending limit ($0.50 of $0.50 cap used)."),
+        ("done", "done", "All done."), ("stopped", "cancelled", ""), ("running", "active", "")):
+        ids[name] = world.create_goal(name, "")
+        world.set_goal_status(ids[name], status, result=result)
+    rows = [{"goal_id": gid, "title": name, "cost": 1.0, "failed": False, "status": world.get_goal(gid).status}
+            for name, gid in ids.items()]
+    rows.append({"goal_id": ids["done"], "title": "failed", "cost": 1.0, "failed": True, "status": "failed"})
+    monkeypatch.setattr(retro, "retrospective", lambda world, top_n: {
+        "total_spend": 6.0, "priced_goals": 6, "failed_spend": 1.0, "failed_share": 0.1,
+        "observations": [], "top_goals": rows})
+    results = [row["result"] for row in client.get(API + "/cost-retro").json()["costliest"]]
+    assert results == ["Stopped at its time limit", "Stopped at its spending limit", "Finished",
+                       "Stopped", "Still running", "Failed"]
 
 
 def test_spend_and_savings_tuning_matches_the_command_options(client, monkeypatch):
@@ -213,3 +238,21 @@ def test_value_proof_script_is_served(client):
     r = client.get("/static/lightwork-value-proof.js")
     assert r.status_code == 200 and "javascript" in r.headers["content-type"]
     assert "window.confirm(" not in r.text and "mvConfirm" in r.text
+
+
+def test_repeated_task_groups_read_as_words_not_keys(client, monkeypatch):
+    # Live: the Savings page listed "Data pii scan:sample:", "From" and "In".
+    # Groups are keyed specialist:first-word; they read as words instead.
+    from types import SimpleNamespace
+
+    from maverick import compounding_metric
+    from maverick_dashboard import value_proof_api
+
+    rows = [SimpleNamespace(task_class=key, runs=5, cost_delta_pct=-10.0, success_delta=0.0, improving=True)
+            for key in ("proc_p2p_exceptions:sample:", "reply", "sample:", "retired_pack:run")]
+    monkeypatch.setattr(compounding_metric, "report_from_world", lambda world, window: rows)
+    monkeypatch.setattr(value_proof_api, "specialist_names",
+                        lambda domains: {"proc_p2p_exceptions": "P2P Exception Clerk"})
+    names = [row["name"] for row in client.get(API + "/compounding").json()["task_types"]]
+    assert names == ["P2P Exception Clerk · tasks that start “Sample”", "Tasks that start “Reply”",
+                     "Tasks that start “Sample”", "Retired pack · tasks that start “Run”"]

@@ -274,6 +274,13 @@ def pick_oidc() -> dict[str, Any]:
                 "session_secret": session_secret,
             }
         )
+        # Written as [auth] remember_account_names; read by the dashboard's
+        # account_profiles. The record is erased with the account.
+        result["remember_account_names"] = _q_confirm(
+            "    Show people by the name and verified email their company sign-in reports? "
+            "Lightwork keeps them on this installation and erases them with the account.",
+            default=True,
+        )
     return result
 
 
@@ -1001,6 +1008,11 @@ def _pick_governance_monitor_toggles() -> dict[str, Any]:
             "Microsoft Graph, and a Snowflake masking-policy DDL export. "
             "Triage for a human data-mapping exercise, never a crawler. "
             "OFF by default.",
+            default=False,
+        ),
+        "legal_workspace": _q_confirm(
+            "Legal workspace? In-house legal intake, contracts, outside counsel, digital paralegals "
+            "and associates, with evidence-scoped drafts for supervising counsel. OFF by default.",
             default=False,
         ),
         "ediscovery": _q_confirm(
@@ -2142,6 +2154,43 @@ def _ask_chat_and_resource_followups(advanced: dict[str, Any]) -> None:
     _pick_swarm_scale(advanced)
 
 
+def _ssh_destination(value: Any) -> str:
+    """Validate a destination's structure without invoking SSH or resolving DNS."""
+    destination = value.strip() if isinstance(value, str) else ""
+    if any(ord(character) < 32 or ord(character) == 127 for character in destination) or not re.fullmatch(r"(?:[^\s@/:\\]+@)?[^\s@/\\]+", destination):
+        raise ValueError("SSH destination must be a host, user@host, or SSH config alias")
+    if destination.rsplit("@", 1)[-1].startswith("-") or destination.startswith("-"):
+        raise ValueError("SSH destination cannot start with an option prefix")
+    return destination
+
+
+def _ask_task_folders(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Each chat conversation gets its own folder in the workspace
+    (``[sandbox] task_folders``, maverick.task_workspace). On by default, so
+    only "no" is written and existing configurations stay as they were."""
+    if cfg.get("backend") in ("local", "docker", "gvisor", "podman") and not _q_confirm(
+            "  Give each chat conversation its own folder inside the workspace?", default=True):
+        cfg["task_folders"] = False
+    return cfg
+
+
+def _ask_contained_commands(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Commands in a closed container may run without asking each time when
+    explicitly enabled (``[sandbox] contained_commands_without_approval``,
+    maverick.sandbox.contained_commands). Off by default, so only "yes" is written."""
+    if cfg.get("backend") in ("docker", "gvisor", "podman") and _q_confirm(
+            "  Let agents run commands in the container without asking each time? "
+            "(Its network stays off, it runs non-root, and every command is in the audit log.)",
+            default=False):
+        cfg["contained_commands_without_approval"] = True
+    return cfg
+
+
+def _ask_work_area(cfg: dict[str, Any]) -> dict[str, Any]:
+    """The sandbox step's folder and command questions."""
+    return _ask_contained_commands(_ask_task_folders(cfg))
+
+
 def _ask_workspace_servers(cfg: dict[str, Any]) -> dict[str, Any]:
     """The sandbox step's last question, for clusters and remote computers.
 
@@ -2280,7 +2329,7 @@ def _ask_model_followups(advanced: dict[str, Any]) -> None:
         default=True,
     )
     advanced["model_capability_tests"] = _q_confirm(
-        "Allow administrators to explicitly confirm bounded, potentially paid synthetic model tests (at most USD 0.05 and 64 output tokens, no retry)?", default=False,
+        "Allow administrators to explicitly confirm bounded, potentially paid model tests: a single model test (at most USD 0.05 and 64 output tokens) and Agent Factory draft checks (USD 0.25 for up to five saved questions, USD 0.05 each after that), never retried?", default=False,
     )
     advanced["model_discovery"] = _q_confirm(
         "Let Settings discover the models each provider key can reach (one "
@@ -3596,6 +3645,8 @@ def _cfg_advanced_governance_monitors(advanced: dict[str, Any]) -> list[str]:
         lines.append("")
         lines.append("[breach_notification]")
         lines.append("enable = true")
+    if advanced.get("legal_workspace"):
+        lines.extend(["", "[legal_workspace]", "enable = true"])
     if advanced.get("ediscovery"):
         lines.append("")
         lines.append("[ediscovery]")
@@ -3755,6 +3806,12 @@ def _cfg_advanced_oidc(advanced: dict[str, Any]) -> list[str]:
             val = oidc.get(key)
             if val:
                 _emit_kv(lines, key, val)
+        if "remember_account_names" in oidc:
+            # The only [auth] key the installer writes; read by the dashboard's
+            # account_profiles (MAVERICK_REMEMBER_ACCOUNT_NAMES wins).
+            lines.append("")
+            lines.append("[auth]")
+            _emit_kv(lines, "remember_account_names", bool(oidc["remember_account_names"]))
     return lines
 
 

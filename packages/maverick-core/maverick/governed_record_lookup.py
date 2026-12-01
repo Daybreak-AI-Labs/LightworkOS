@@ -102,6 +102,7 @@ class LocalRecordLookup:
             connection = sqlite3.connect(str(path), timeout=10)
             try:
                 try:
+                    connection.execute("PRAGMA busy_timeout=10000")
                     if rebuild:
                         connection.executescript("DROP TABLE IF EXISTS entries; DROP TABLE IF EXISTS dirty; DROP TABLE IF EXISTS state;")
                     connection.executescript(_SCHEMA)
@@ -111,6 +112,7 @@ class LocalRecordLookup:
                     connection.close()
                     atomic_write_bytes(path, b"")
                     connection = sqlite3.connect(str(path), timeout=10)
+                    connection.execute("PRAGMA busy_timeout=10000")
                     connection.executescript(_SCHEMA)
                 state = connection.execute("SELECT signature FROM state WHERE singleton=1").fetchone()
                 marker = root / ".record-lookup-rebuild"

@@ -226,11 +226,33 @@ decision_admin_areas    = ["governance"]
 # signed pre-delete erasure receipt (schema v3); v2 receipts already on disk
 # keep verifying against the stores they listed.
 decision_expiry_hours   = 72
+# A choice outside decision_areas (how to style a document, which format to
+# deliver, whether to add an extra file) is the run's own: request_decision
+# tells it to go with its recommendation and say what it chose, and nothing
+# waits. true makes runs stop and ask about any choice. A workspace file may
+# turn this on, never off.
+ask_outside_areas       = false
 
 [sandbox]
 backend = "local"                   # local | docker | ssh | podman | gvisor | devcontainer | firecracker | kubernetes | modal
 workdir = "~/maverick-workspace"
 timeout = 60
+# Each chat conversation (web chat or a messaging channel) works in its own
+# folder, <workdir>/tasks/conversation-<id>; its follow-ups share it. A file
+# kept in workdir itself can still be opened by name: the file tools copy it
+# into the task's folder on first use and never change the original.
+# Specialists, samples, flows, schedules, triggers, codebase work, coding mode,
+# contained runs, tasks started outside a conversation and backends whose
+# folder is not on this computer keep using workdir directly.
+task_folders = true
+# Commands an agent runs in a non-root Docker, Podman or gVisor container with
+# its network off may run without a person's approval and are recorded in the
+# audit log when explicitly enabled (default false). Commands on the host
+# (local backend) and root containers always ask. An explicit consent_mode of
+# ask, auto-deny or dashboard, a task's own consent mode (director mode),
+# governance policies requiring human approval for shell, and a workspace file
+# setting this to false all keep asking.
+contained_commands_without_approval = false
 # A workspace file (tenants/<name>/config.toml) may set only policy keys that
 # have a stricter direction, and only make them stricter (a [budget] cap only
 # lower); every other key in [budget], [governance], [safety], [capabilities],
@@ -919,6 +941,30 @@ been initialized, installations may explicitly set `[dashboard] default_role =
 unassigned users need an explicit global assignment or workspace membership.
 The viewer role still grants read access where `view` permission is sufficient.
 
+Browser sign-in asks the provider for `openid email profile`, so the ID token
+carries the person's name and email. Existing installs receive them from each
+person's next sign-in, and some providers show a consent screen for them. An
+email is used only when the provider marks it verified, as before. Narrow the
+request (it cannot widen beyond these three; `openid` is always included):
+
+```toml
+[auth.oidc]
+scopes = "openid"   # default "openid email profile"; MAVERICK_OIDC_SCOPES wins
+```
+
+Company sign-in (OIDC) keeps the display name and the verified email the
+provider reports, so approvals, settings history and the Activity log name
+people instead of "Google account". Setup asks about this when you turn on
+the built-in browser login. Turn it off with:
+
+```toml
+[auth]
+remember_account_names = false   # default true; MAVERICK_REMEMBER_ACCOUNT_NAMES wins
+```
+
+Off stops recording and naming; kept records stay in My data's export and
+reviewed deletion (Account > My Data).
+
 ## External MCP servers
 
 Lightwork can consume any MCP server (filesystem, GitHub, Postgres,
@@ -966,8 +1012,11 @@ threads simultaneously. Override with:
 MAVERICK_MAX_CONCURRENT_GOALS=4 maverick dashboard
 ```
 
-Default is 16. Raise on a beefy machine; lower on a Raspberry Pi. (A
-separate per-principal cap also limits concurrent goals from any one caller.)
+Default is 16. The goals run inside the one dashboard process, so more CPU
+cores do not make a higher value useful: raise it only when tasks mostly wait
+for the AI provider, and lower it on a small machine such as a Raspberry Pi.
+(A separate per-principal cap also limits concurrent goals from any one
+caller.) See [Capacity and scaling](deployment.md#capacity-and-scaling).
 
 ## Swarm size
 

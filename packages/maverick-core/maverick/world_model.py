@@ -949,6 +949,22 @@ def _unbound_is_tampering() -> bool:
 # Returned in strict mode when a sealed column holds an unsealed value (legacy
 # plaintext that wasn't migrated, or tampering) -- never the real plaintext.
 _UNSEALED_WITHHELD = "‹withheld: unsealed value in an encrypted store›"
+# One unreadable value was logged at ERROR on every read: the navigation bell
+# polls, so a single bad row filled the log (1,198 lines in one day). Each
+# distinct cause is an ERROR once per process; repeats are DEBUG.
+_WITHHELD_LOGGED: set[str] = set()
+_WITHHELD_LOGGED_MAX = 256
+
+
+def _log_withheld_once(exc: Exception) -> None:
+    cause = str(exc)
+    if cause in _WITHHELD_LOGGED:
+        log.debug("at-rest: withholding a bound value that fails authentication (%s)", cause)
+        return
+    if len(_WITHHELD_LOGGED) < _WITHHELD_LOGGED_MAX:
+        _WITHHELD_LOGGED.add(cause)
+    log.error("at-rest: withholding a bound value that fails authentication "
+              "(%s); repeats of this cause are logged at debug level", cause)
 
 
 def _refuse_withheld_placeholder(value: str) -> None:
@@ -1014,8 +1030,7 @@ def _dec_field(text: str | None, *, at_rest: bool | None = None,
         except EncryptionUnavailable as exc:
             if bound_str_context(text) is None:
                 raise
-            log.error("at-rest: withholding a bound value that fails authentication "
-                      "(%s)", exc)
+            _log_withheld_once(exc)
             return _UNSEALED_WITHHELD
     if _strict_reads():
         log.error("at-rest strict: withholding an unsealed value in a sealed column "
@@ -1725,10 +1740,24 @@ class WorldModel:
     def __exit__(self, exc_type, exc, tb) -> None:
         self.close()
 
-    def reclaim_orphan_goals(
+    def reclaim_orphan_goals(self, **kwargs: Any) -> int:
+        """Reclaim stale goals (see :meth:`_reclaim_stale_goal_rows`), then take
+        the approval requests those dead runs were waiting on off the
+        Approvals page."""
+        reclaimed = self._reclaim_stale_goal_rows(**kwargs)
+        try:
+            from .safety.consent import withdraw_requests_of_ended_tasks
+
+            withdraw_requests_of_ended_tasks(self)
+        except Exception:  # noqa: BLE001 -- crash recovery never fails on this
+            log.warning("could not withdraw approval requests of stopped tasks", exc_info=True)
+        return reclaimed
+
+    def _reclaim_stale_goal_rows(
         self, *, max_age_seconds: float = 60.0,
         statuses: tuple[str, ...] = ("active",),
         resolved_window_seconds: float | None = None,
+        goal_ids: Any = None,
     ) -> int:
         """Mark goals stuck in 'active' (or, when asked, 'pending') as 'blocked'.
 
@@ -1757,12 +1786,24 @@ class WorldModel:
         a schedule or a concurrency slot). A caller that knows its pending rows
         have no other owner passes ``("active", "pending")``.
 
+        ``goal_ids`` limits the reclaim to those goals: a process that is
+        shutting down stops the runs it is abandoning, and no other.
+
         Returns rows reclaimed.
         """
         statuses = tuple(statuses)
         if not statuses or not set(statuses) <= {"active", "pending"}:
             raise ValueError("orphan reclaim statuses must be active and/or pending")
         marks = ", ".join("?" for _ in statuses)
+        only: tuple[int, ...] = ()
+        if goal_ids is not None:
+            only = tuple(int(goal_id) for goal_id in goal_ids)
+            if not only:
+                return 0
+            # Every statement below filters with ``status IN ({marks})`` and
+            # binds ``*statuses`` there, so the id list rides on that clause.
+            marks += ") AND id IN (" + ", ".join("?" for _ in only)
+            statuses = (*statuses, *only)
         max_age_seconds = (reclaim_window_seconds(default=max_age_seconds)
                            if resolved_window_seconds is None else float(resolved_window_seconds))
         if not math.isfinite(max_age_seconds) or max_age_seconds < 0:
@@ -2792,6 +2833,15 @@ class WorldModel:
         )
         return [(int(row[0]), row[1], row[2]) for row in rows]
 
+    def list_active_goals(self, limit: int = 50) -> list[Goal]:
+        """Pending or active goals ordered by most recent update, newest first."""
+        rows = self._read_all(
+            "SELECT * FROM goals WHERE status IN ('pending', 'in_progress', 'running') "
+            "ORDER BY updated_at DESC LIMIT ?",
+            (max(1, int(limit)),),
+        )
+        return _goals_from_rows(rows)
+
     def goals_due_by(self, horizon: float, *, owner: str | None = None,
                      limit: int = 2000) -> list[Goal]:
         """The pending or active goals with a non-zero deadline at or before
@@ -2831,8 +2881,8 @@ class WorldModel:
             "(status NOT IN ('done','cancelled') OR updated_at>=? OR "
             "EXISTS(SELECT 1 FROM questions q WHERE q.goal_id=goals.id AND q.answer IS NULL)) "
             "ORDER BY id LIMIT ?", (owner, after_id, since, max(1, min(500, limit))))
-        return [(_goal_from_row(row), int(row["alert_state_revision"]),
-                 int(row["alert_result_revision"])) for row in rows]
+        return [(goal, int(row["alert_state_revision"]), int(row["alert_result_revision"]))
+                for goal, row in zip(_goals_from_rows(rows), rows, strict=True)]
 
     def conversation_summaries(self, *, owner: str | None = None,
                                limit: int = 25, before_id: int | None = None):

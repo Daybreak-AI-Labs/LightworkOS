@@ -108,11 +108,19 @@ class OpenRouterClient(_GatewayClient):
             return 1.0, _CACHE_WRITE_MULT_1H, None
         return 1.0, None, cost
 
-    def __init__(self, api_key: str | None = None, base_url: str | None = None, *, environment=None):
+    def __init__(
+        self,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        *,
+        default_headers: dict[str, str] | None = None,
+        environment=None,
+    ):
         env = os.environ if environment is None else environment
         super().__init__(
             api_key=api_key or env.get("OPENROUTER_API_KEY"),
             base_url=base_url or "https://openrouter.ai/api/v1",
             allow_openai_env_fallback=False,
+            default_headers=default_headers,
             environment=environment,
         )

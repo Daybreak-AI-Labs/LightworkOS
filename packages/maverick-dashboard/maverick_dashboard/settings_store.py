@@ -122,7 +122,7 @@ _PROVIDER_NAMES = {p["name"] for p in PROVIDERS}
 
 # Mirror maverick.config.get_capabilities/get_features keys + defaults.
 CAPABILITY_DEFAULTS = {
-    "computer_use": False, "browser": False, "web_search": False,
+    "computer_use": False, "browser": False, "web_search": True,
     "mobile_tools": False, "ros": False, "code_exec": False,
 }
 
@@ -742,7 +742,7 @@ def _complete_provider_audit() -> None:
 
 
 # Self-hosted servers an administrator may mark free on the Prices page.
-SELF_HOSTED_PROVIDERS = ("ollama", "vllm", "tgi")
+SELF_HOSTED_PROVIDERS = ("ollama", "vllm", "tgi", "openai_compatible")
 
 
 def set_self_hosted_free(name: str, free: bool) -> None:

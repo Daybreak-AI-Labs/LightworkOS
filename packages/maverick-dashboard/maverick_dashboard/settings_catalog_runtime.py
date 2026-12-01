@@ -240,7 +240,7 @@ def _models(S, C) -> tuple:
           "Show provider-reported capabilities and dated pricing evidence alongside model choices. Unknown details remain unknown.",
           "toggle", "AI models", True, "maverick.model_guidance", subgroup="Model choices"),
         S("models", "capability_tests", "Allow bounded model generation tests",
-          "Let administrators review and explicitly confirm one synthetic model call, capped at USD 0.05 and 64 output tokens or lower workspace limits. Cancellation cannot retract a sent request; uncertain calls are never retried.",
+          "Let administrators run model calls they review and confirm first: a single model test (up to USD 0.05 and 64 output tokens) and Agent Factory draft tries and answer checks (USD 0.25 for up to five saved questions, USD 0.05 for each one after that; each review shows its exact limit). Lower workspace limits apply. Cancellation cannot retract a sent request; uncertain calls are never retried.",
           "toggle", "AI models", False, "maverick.model_tests", subgroup="Model choices"),
         S("models", "catalog", "Extra models to offer",
           "Models that are not in the built-in list, so they can be chosen everywhere. Write "
@@ -431,12 +431,24 @@ def _work_area(S, C) -> tuple:
           "~/maverick-workspace", "maverick.sandbox", subgroup="Work area", pattern=_SERVER_PATH, max_length=500,
           weaker="change",
           warning="Agents will read and write files in a different folder on the server."),
+        S("sandbox", "task_folders", "Give each conversation its own folder",
+          "Each chat conversation works in its own folder inside the folder above, so files "
+          "from other tasks don't get mixed in. Files you keep in the main folder can still be "
+          "opened by name; the task works on a copy.", "toggle", group, True,
+          "maverick.task_workspace", subgroup="Work area"),
         S("sandbox", "require_container", "Never run commands directly on the server",
           "Refuse to run agent commands outside a container, even when no container program "
           "is chosen.", "toggle", group, False, "maverick.sandbox", subgroup="Work area",
           env=("MAVERICK_REQUIRE_CONTAINER_BACKEND",), weaker=False,
           warning="Agent commands may run directly on the server when no container is "
                   "available."),
+        S("sandbox", "contained_commands_without_approval", "Run commands in a closed container without asking",
+          "Commands an agent runs in a non-root Docker, Podman or gVisor container with its network off "
+          "run at once and are recorded in the audit log. Commands on this computer itself or in root "
+          "containers always ask first. Off by default; turn on only if you want unattended container commands.",
+          "toggle", group, False, "maverick.sandbox.contained_commands",
+          subgroup="Work area", weaker=True,
+          warning="Agents will run commands in a closed container without asking anyone first."),
         S("sandbox", "reuse_container", "Keep one container for a whole task",
           "Start the work area once per task instead of once per command, which is faster.",
           "toggle", group, False, "maverick.sandbox", subgroup="Work area"),
@@ -910,8 +922,9 @@ def _tools(S, C) -> tuple:
         S("capabilities", "web_search", "Let agents and specialists search the web",
           "Allow agents and specialists whose work calls for current web information to use Web search. "
           "Lightwork uses a connected search service when available, with a public-search "
-          "fallback; whether a search succeeds is checked when it runs.",
-          "toggle", "Integrations", False, "maverick.agent",
+          "fallback; whether a search succeeds is checked when it runs. On unless this is an "
+          "enterprise install.",
+          "toggle", "Integrations", True, "maverick.agent",
           subgroup="Web research", restart=True, weaker=True,
           warning="Agents and specialists will be allowed to send search terms to the web search service."),
         S("limits", "file_write_quota_mb", "Most a task may write to files",

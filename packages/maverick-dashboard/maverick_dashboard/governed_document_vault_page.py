@@ -25,7 +25,7 @@ _HEADERS = {
     "Cross-Origin-Resource-Policy": "same-origin",
     "Permissions-Policy": (
         "camera=(), microphone=(), geolocation=(), payment=(), usb=(), "
-        "serial=(), bluetooth=(), clipboard-read=(), clipboard-write=()"
+        "serial=(), clipboard-read=(), clipboard-write=()"
     ),
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
@@ -53,7 +53,7 @@ def create_governed_document_vault_page_router(
         response_class=HTMLResponse,
         include_in_schema=False,
     )
-    async def workbench(request: Request) -> HTMLResponse:
+    def workbench(request: Request) -> HTMLResponse:
         require_permission(request, "view")
         from .module_activation import module_activation_enabled
         workspace_selected = _tenant_selected() is not False

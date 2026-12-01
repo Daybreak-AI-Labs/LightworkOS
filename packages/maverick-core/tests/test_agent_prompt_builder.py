@@ -216,3 +216,81 @@ def test_every_agent_is_told_that_framed_tool_output_is_data(monkeypatch):
         built._with_harness_addendum = lambda base: base
         assert TOOL_OUTPUT_FRAME_NOTICE in built._build_system()
 
+
+
+def test_the_planner_sends_an_approval_step_to_one_child_and_never_retries_a_rejection():
+    # Seen live: one command went to two children (one "to verify"), so the
+    # person approved it twice; a rejected command was then retried directly.
+    from maverick.agent import select_base_template
+
+    text = select_base_template(role="orchestrator", depth=0, max_depth=2, coding_enabled=False)
+    assert "goes to ONE child only" in text
+    assert "A step a person rejected stays undone" in text
+
+
+def test_orchestrator_writes_a_requested_document_as_its_answer():
+    # Live: asked for an onboarding checklist "as a Word document", the
+    # orchestrator wrote a Python script to build a .docx and then waited on a
+    # shell approval. The answer page already downloads any answer as an
+    # editable Word document and prints it, so the content is the work.
+    from maverick.agent import select_base_template
+
+    text = select_base_template(role="orchestrator", depth=0, max_depth=3, coding_enabled=False)
+    assert "Download Word document" in text
+    assert "do not write a script" in text.lower()
+
+
+def test_agents_compute_figures_over_the_data_with_one_tool_call():
+    # Live: twice on a real payroll file, agents typed per-row overtime
+    # arithmetic into `compute` and got rows wrong (once 4 of 8), while one
+    # SELECT over the attached CSV gives every figure exactly.
+    from maverick.agent import select_base_template
+
+    for role in ("orchestrator", "analyst"):
+        text = select_base_template(role=role, depth=0 if role == "orchestrator" else 1,
+                                    max_depth=3, coding_enabled=False)
+        assert "one tool call" in text and "per-row" in text, role
+
+
+def test_read_attachment_shows_a_per_row_calculation():
+    from maverick.tools.attachments import read_attachment_tool
+
+    description = read_attachment_tool(None, None).description
+    assert "MIN(" in description and "GROUP BY" in description
+
+
+def test_agents_know_a_command_waits_for_a_person():
+    # Live: four real tasks stalled on an approval for a shell command they
+    # did not need: parsing a fetched page, building a .docx, re-checking a
+    # CSV the agent had just written. The work was done or doable without it.
+    from maverick.agent import select_base_template
+
+    for role in ("orchestrator", "analyst"):
+        text = select_base_template(role=role, depth=0 if role == "orchestrator" else 1,
+                                    max_depth=3, coding_enabled=False)
+        assert "may wait for a person" in text and "read_file" in text, role
+
+
+def test_agents_write_a_requested_file_in_this_task():
+    # Live: asked to create a spreadsheet, an agent found rent_payments.csv
+    # left by an earlier task, checked it and said "I created" it; nothing was
+    # written in this task, so the person was offered no download. deliver_file
+    # offers any workspace file, whoever wrote it.
+    from maverick.agent import select_base_template
+
+    for role in ("orchestrator", "analyst"):
+        text = select_base_template(role=role, depth=0 if role == "orchestrator" else 1,
+                                    max_depth=3, coding_enabled=False)
+        assert "earlier tasks" in text and "`deliver_file`" in text, role
+
+
+def test_agents_make_files_with_the_tool_for_that_type():
+    # Live: asked for a spreadsheet, an agent wrote a placeholder .xlsx with
+    # write_file, then a script to build one and asked to run it in the shell,
+    # though the spreadsheet tool writes CSV and Excel directly.
+    from maverick.agent import select_base_template
+
+    for role in ("orchestrator", "analyst"):
+        text = select_base_template(role=role, depth=0 if role == "orchestrator" else 1,
+                                    max_depth=3, coding_enabled=False)
+        assert "`spreadsheet`" in text and "`find_tools`" in text, role

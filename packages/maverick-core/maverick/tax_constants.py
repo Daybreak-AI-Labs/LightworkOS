@@ -340,11 +340,14 @@ def apply_bundle(envelope: dict, *, trusted: list[str] | None = None,
         if p.exists():
             p.replace(p.with_suffix(p.suffix + ".prev"))
         atomic_write_text(p, serialized, mode=0o600)
+    from .audit import AuditRefused, EventKind, record
+
     try:
-        from .audit import EventKind, record
         record(EventKind.CONTENT_UPDATE, agent="tax_constants",
                content="tax_constants", version=new_version,
                year=int(payload["year"]), publisher=key[:16])
+    except AuditRefused:
+        raise
     except Exception:  # pragma: no cover -- audit never blocks the update
         pass
     return True, f"applied tax constants v{new_version} (TY{payload['year']})"

@@ -18,6 +18,7 @@ path. Keep it dumb.
 from __future__ import annotations
 
 import logging
+import re
 
 log = logging.getLogger(__name__)
 
@@ -49,12 +50,22 @@ _MODEL_CONTEXT_LIMITS: dict[str, int] = {
     "claude-sonnet-4-5":      200_000,
     "claude-haiku-4-5":       200_000,
     # OpenAI
-    "gpt-5.5":            128_000,
-    "gpt-5.4":            128_000,
-    "gpt-5.4-pro":        128_000,
-    "gpt-5.4-mini":       128_000,
+    "gpt-6-astra":        400_000,
+    "gpt-5.6-sol":        400_000,
+    "gpt-5.6":            400_000,
+    "gpt-5.6-terra":      400_000,
+    "gpt-5.6-luna":       400_000,
+    "gpt-5.5":            400_000,
+    "gpt-5.4":            400_000,
+    "gpt-5.4-pro":        400_000,
+    "gpt-5.4-mini":       400_000,
     "gpt-5.4-nano":        32_000,
+    "o1":                 200_000,
+    "o3":                 200_000,
+    "o4-mini":            200_000,
     # xAI
+    "grok-4.5":           256_000,
+    "grok-4.3":           256_000,
     "grok-4-latest":      131_072,
     "grok-4-mini":        131_072,
     "grok-code-fast":     131_072,
@@ -71,6 +82,8 @@ _MODEL_CONTEXT_LIMITS: dict[str, int] = {
     "moonshot-v1-32k":     32_000,
     "moonshot-v1-128k":   128_000,
     # Gemini
+    "gemini-3.5-pro":   1_000_000,
+    "gemini-3.5-flash": 1_000_000,
     "gemini-3-pro":     1_000_000,
     "gemini-3-flash":   1_000_000,
 }
@@ -108,6 +121,17 @@ def _declared_windows() -> dict[str, int]:
         return {}
 
 
+_PROVIDER_PREFIX = re.compile(r"[a-z][a-z0-9_]*:(?=.)")
+
+
+def _without_provider(model: str) -> str:
+    """``model`` without a ``provider:`` routing prefix (``openai:gpt-5.4-mini``
+    -> ``gpt-5.4-mini``). Ids whose colon is part of the name, such as a
+    Bedrock ``...-v2:0``, are left alone."""
+    match = _PROVIDER_PREFIX.match(model)
+    return model[match.end():] if match else model
+
+
 def context_limit(model: str) -> int:
     """Return the (conservative) context limit for ``model``.
 
@@ -118,6 +142,10 @@ def context_limit(model: str) -> int:
     then 32k as the safe default when we have no clue.
     """
     declared = _declared_windows()
+    if model in declared:
+        return declared[model]
+    # A provider-routed id ("openai:gpt-5.4-mini") fell to the 32k default.
+    model = _without_provider(model)
     if model in declared:
         return declared[model]
     if model in _MODEL_CONTEXT_LIMITS:

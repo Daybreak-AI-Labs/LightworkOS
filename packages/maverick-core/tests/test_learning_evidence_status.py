@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from click.testing import CliRunner
 from maverick import audit, dreaming, earned_autonomy, hindsight
-from maverick.audit import AuditWriteRefused
+from maverick.audit import AuditRefused, AuditWriteRefused
 from maverick.cli import _learning_groups
 
 
@@ -21,13 +21,18 @@ def test_hindsight_incomplete_audit_is_not_success(tmp_path, monkeypatch, failur
     monkeypatch.setattr(audit, "record", record)
     path = tmp_path / "summary.ndjson"
     report = hindsight.HindsightReport(n_goals=1, covered_now=1)
-    assert hindsight.write_ledger(report, before_label="snapshot", path=path) is False
+    if isinstance(failure, AuditRefused):
+        with pytest.raises(AuditRefused) as refused:
+            hindsight.write_ledger(report, before_label="snapshot", path=path)
+        assert refused.value is failure
+    else:
+        assert hindsight.write_ledger(report, before_label="snapshot", path=path) is False
     # The already-committed summary is retained. Failure is not a rollback.
     rows = [json.loads(line) for line in path.read_text().splitlines()]
     assert len(rows) == 1 and rows[0]["n_goals"] == 1
 
 
-@pytest.mark.parametrize("written", [False, True])
+@pytest.mark.parametrize("written", [False, True, AuditWriteRefused("refused")])
 def test_hindsight_cli_reports_actual_write_result(tmp_path, monkeypatch, written):
     import maverick.cli as cli
 
@@ -35,13 +40,19 @@ def test_hindsight_cli_reports_actual_write_result(tmp_path, monkeypatch, writte
     monkeypatch.setattr(dreaming, "snapshots_dir", lambda: tmp_path)
     monkeypatch.setattr(cli, "open_world", lambda path: object())
     monkeypatch.setattr(hindsight, "replay", lambda *args, **kwargs: hindsight.HindsightReport())
-    monkeypatch.setattr(hindsight, "write_ledger", lambda *args, **kwargs: written)
+    def write_ledger(*args, **kwargs):
+        if isinstance(written, Exception):
+            raise written
+        return written
+
+    monkeypatch.setattr(hindsight, "write_ledger", write_ledger)
     result = CliRunner().invoke(_learning_groups.hindsight, ["--ledger"], obj={"db": "unused"})
-    assert (result.exit_code == 0) is written, result.output
+    assert (result.exit_code == 0) is (written is True), result.output
     assert "signed hindsight ledger" not in result.output
-    if not written:
+    if written is not True:
         assert "incomplete" in result.output.lower()
         assert "before retrying" in result.output.lower()
+        assert "[saved" not in result.output
 
 
 def test_default_revoker_does_not_touch_consent(monkeypatch):

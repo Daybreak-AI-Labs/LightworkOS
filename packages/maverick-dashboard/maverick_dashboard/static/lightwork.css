@@ -16,10 +16,6 @@
 .settings-review { max-width: min(54rem, 95vw); max-height: 90vh; overflow: auto; }
 .settings-review pre, #settings-tools pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* The shared help and account cluster (_topbar_utilities.html) lays out as
-   part of whichever top bar holds it. */
-.topbar-utilities { display: contents; }
-
 /* The workspace line at the top of the product sidebar (base.html). */
 .active-workspace-banner { margin: 0 var(--space-3) var(--space-3); font-size: var(--text-sm); overflow-wrap: anywhere; }
 
@@ -133,7 +129,7 @@
       --bg: #002b36; --panel: #073642; --border: #586e75;
       --text: #eee8d5; --muted: #b1bdbd; --accent: #b0cc57;
       --warn: #e2b24b; --danger: #ff948a; --danger-fg: #000000;
-      --brand: #4fa3d8; --brand-hi: #73b6e4; --brand-fg: #000000; --info: #69c5bf;
+      --brand: #8cc4ec; --brand-hi: #a6d2f1; --brand-fg: #000000; --info: #69c5bf;
     }
     body.theme-hicontrast {
       color-scheme: dark;
@@ -241,12 +237,6 @@
        under it (WCAG 2.4.11). lightwork-ui.js keeps --shell-topbar-h equal to
        the bar's measured height, which grows when a phone header wraps. */
     html { scroll-padding-top: calc(var(--shell-topbar-h) + var(--space-3)); }
-    /* The same at the bottom for the floating Copilot button (3rem tall,
-       1.1rem from the edge): a focused row link is scrolled above it. */
-    html:has(.mv-copilot__fab) { scroll-padding-bottom: calc(3rem + 2.2rem); }
-    /* The page's last controls (a Clear or Set up button at the end of a
-       card) can always scroll clear of the floating Copilot button. */
-    body:has(.mv-copilot__fab) main#content { padding-bottom: calc(var(--space-6) + 3rem + 2.2rem); }
     #content { scroll-margin-top: var(--space-2); }
     body {
       margin: 0;
@@ -796,6 +786,10 @@
       color: var(--text); font-size: var(--text-sm);
     }
     .service-banner p { margin: 0.2rem 0; }
+    .service-banner__disclosure > summary {
+      min-block-size: 44px; align-content: center; overflow-wrap: anywhere; cursor: pointer;
+    }
+    .service-banner__review { display: inline-flex; align-items: center; min-block-size: 44px; }
     .chat-shell .service-banner { border-radius: 0; }
     /* The Help menu: same popover as display preferences. */
     .help-menu__panel { display: flex; flex-direction: column; gap: var(--space-1); min-width: 16rem; }
@@ -1462,6 +1456,51 @@
   .hero { grid-template-columns: 1fr; }
 }
 
+/* Working pages lead with their purpose and actions. The expressive hero
+   remains available for overview and setup pages. */
+.working-shell main .hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 0 0 var(--space-3);
+  margin-block-end: var(--space-4);
+  border: 0;
+  border-block-end: 1px solid var(--hairline);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.working-shell main .hero::before,
+.working-shell main .hero::after,
+.working-shell main .hero-kicker,
+.working-shell main .hero-subtitle { display: none; }
+.working-shell main :is(.page-title, .hero-title) {
+  margin-block: 0 var(--space-2);
+  font-size: clamp(1.65rem, 4.5vw, 2.2rem);
+  font-weight: var(--font-semibold);
+  line-height: 1.15;
+  letter-spacing: -.025em;
+}
+.working-shell main .hero-lede { margin: 0; font-size: var(--text-sm); }
+.working-shell main .hero-statebox {
+  padding: var(--space-1) 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.working-shell main .hero-statebox__copy { min-height: 0; }
+.working-shell main h2 {
+  font-weight: var(--font-semibold);
+  text-transform: none;
+  letter-spacing: -.015em;
+  color: var(--text);
+}
+.working-shell main .badge { font-family: inherit; letter-spacing: 0; }
+.working-shell main .where-crumbs { margin-block-end: var(--space-2); }
+.working-shell main .where-crumbs [aria-current="page"] { color: var(--muted); }
+
 /* --- Governance workbench primitives ------------------------------------
    OneTrust-replacement modules share these structure, state, and output
    classes instead of inventing an isolated visual language for each page. */
@@ -1515,20 +1554,8 @@
 }
 
 /* --- Platform copilot (base.html, every page) ----------------------------- */
-.mv-copilot__fab {
-  position: fixed; right: 1.1rem; bottom: 1.1rem; z-index: var(--z-fab);
-  min-width: 3rem; height: 3rem; border-radius: var(--radius-pill); border: 1px solid var(--glass-border, var(--border));
-  background: linear-gradient(135deg, var(--brand), var(--brand-hi));
-  color: var(--brand-fg); cursor: pointer; box-shadow: var(--shadow-md);
-  display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
-  padding: 0 .95rem;
-}
-.mv-copilot__fab:hover { filter: brightness(1.08); }
-.mv-copilot__fab svg { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor;
-  stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.mv-copilot__fab-label { font-size: var(--text-sm); font-weight: var(--font-semibold); }
 .mv-copilot {
-  position: fixed; right: 1.1rem; bottom: 4.6rem; z-index: var(--z-fab);
+  position: fixed; inset-inline-end: 1.1rem; inset-block-start: calc(var(--shell-topbar-h) + .75rem); z-index: var(--z-fab);
   width: min(25rem, calc(100vw - 2.2rem)); max-height: min(42rem, calc(100dvh - 7rem));
   overflow: auto; border: 1px solid var(--glass-border, var(--border));
   border-radius: calc(var(--radius-lg) + 4px);
@@ -1628,8 +1655,6 @@ body.theme-hicontrast :where(
   }
 }
 @media (max-width: 480px) {
-  .mv-copilot__fab { width: 3rem; padding: 0; }
-  .mv-copilot__fab-label { display: none; }
 }
 
 /* ---- Dashboard viz (shared chart primitives — see _charts.html) ----------
@@ -2126,22 +2151,119 @@ body.glass-on:not(.theme-hicontrast) .settings-index { backdrop-filter: blur(22p
   body .g-row__title a, body .g-row__actions a { display: inline-flex; align-items: center; }
   body main details > summary { min-height: 44px; padding-block: 10px; box-sizing: border-box; }
 }
-/* On a phone the top bar's nine controls cannot sit in one 44 px row, so the
-   controls take a second row instead of shrinking below a thumb's width. */
-/* The bar's height is known before lightwork-ui.js measures it, so the
-   drawer and scroll padding that follow it do not move on load. */
-@media (max-width: 560px) {
-  :root { --shell-topbar-h: calc(2 * var(--space-2) + 2 * 44px + var(--space-1) + 1px); }
-  .topbar { flex-wrap: wrap; row-gap: var(--space-1); }
-  .topbar__controls { flex-basis: 100%; justify-content: space-between; }
-  /* Two rows cover too much of a phone while reading: scrolling down tucks
-     the bar away and scrolling up brings it back (lightwork-ui.js). */
-  body.topbar-tucked .topbar { transform: translateY(-100%); }
+/* Both shells keep the same primary controls and move infrequent actions
+   into a native disclosure. Keep the emergency stop visible while scrolling. */
+.shell-header__context {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: var(--font-semibold);
 }
-/* Below 360 px even that row is too narrow for seven 44 px controls. */
-@media (max-width: 360px) {
-  :root { --shell-topbar-h: calc(2 * var(--space-2) + 3 * 44px + 2 * var(--space-1) + 1px); }
-  .topbar__controls { flex-wrap: wrap; justify-content: flex-start; }
+.shell-header__workspace { display: none; }
+.shell-header__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+.shell-header__actions .iconbtn--text { gap: var(--space-1); padding-inline: var(--space-2); width: auto; }
+.shell-stop-icon { display: none; }
+.shell-more { flex: none; }
+.shell-more > .shell-more__panel {
+  width: min(22rem, calc(100vw - 2 * var(--space-3)));
+  box-sizing: border-box;
+  gap: var(--space-1);
+  padding: var(--space-2);
+}
+.shell-more .shell-more__item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.shell-more .shell-more__item:hover,
+.shell-more details[open] > .shell-more__item {
+  background: var(--row-hover);
+  text-decoration: none;
+}
+.shell-more details > summary::after {
+  content: '›';
+  margin-inline-start: auto;
+}
+[dir="rtl"] .shell-more details > summary::after { transform: rotate(180deg); }
+.shell-more details[open] > summary::after { transform: rotate(90deg); }
+.shell-more details .prefs__panel {
+  position: static;
+  min-width: 0;
+  max-height: none;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  box-shadow: none;
+  background: var(--surface-sunken);
+}
+.shell-more__account { border-block-start: 1px solid var(--hairline); padding-block-start: var(--space-1); }
+
+@media (max-width: 560px) {
+  :root { --shell-topbar-h: calc(2 * var(--space-2) + 44px + 1px); }
+  .topbar.shell-header,
+  .cs-topbar.shell-header {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: var(--space-1);
+    padding-inline: var(--space-3);
+  }
+  .topbar.shell-header > .brand { display: none; }
+  .shell-header__workspace { display: block; min-height: 44px; box-sizing: border-box; align-content: center; }
+  .shell-header__actions {
+    flex: none;
+    justify-content: flex-end;
+    gap: var(--space-1);
+  }
+  .shell-header__actions .iconbtn--text { width: 44px; padding-inline: 0; }
+  .shell-header__actions .notification-count { inset-block-start: -4px; inset-inline-end: -3px; }
+  .shell-header .halt-pill {
+    position: relative;
+    width: 44px;
+    height: 44px;
+    justify-content: center;
+    box-sizing: border-box;
+    padding: 0;
+    border-radius: var(--radius-md);
+  }
+  .shell-header .halt-pill .dot { display: none; }
+  .shell-header .halt-pill #halt-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .shell-stop-icon {
+    display: block;
+    width: 19px;
+    height: 19px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.3;
+  }
+  .shell-more > .shell-more__panel { inset-inline-start: auto; }
+  .shell-more .shell-more__item, .shell-more .help-menu__item { min-height: 44px; }
+}
+@media (pointer: coarse) {
+  .cs-side kbd, .sidebar kbd { display: none; }
 }
 /* A table whose rows become labelled cards on a phone (<table class=
    "table--stacked">, each cell with data-label="<column>"), so no column is
@@ -2159,3 +2281,310 @@ body.glass-on:not(.theme-hicontrast) .settings-index { backdrop-filter: blur(22p
 .decision-option { display: flex; align-items: baseline; gap: 0.5rem; margin: 0.35rem 0; }
 .decision-note { display: flex; flex-direction: column; gap: 0.35rem; margin: 0.75rem 0; }
 .decision-note .textarea { min-height: 4.5rem; resize: vertical; }
+
+/* Conversational input and work output primitives use dashboard theme tokens. */
+.chat-shell .composer__bar,
+.chat-shell .ask__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.chat-action-spacer { flex: 1 0 0; }
+
+.chat-shell .cs-dock :is(.composer, .ask) { padding: var(--space-2) var(--space-3); }
+.chat-shell .cs-dock .chat-file-drop { border-color: var(--brand); }
+.chat-shell .cs-dock :is(.composer__field, .ask__field) { min-height: 44px; }
+
+.chat-shell .composer__send,
+.chat-shell .ask__send {
+  width: auto;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-3);
+  gap: var(--space-1);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+}
+
+.chat-shell .composer__icon,
+.chat-shell .ask__icon { width: 44px; height: 44px; }
+
+.chat-shell .composer .composer__mode {
+  appearance: auto;
+  background-image: none;
+  padding: var(--space-1) var(--space-2);
+  border-color: var(--border-strong);
+  min-height: 36px;
+}
+
+.chat-shell .composer__mode-label {
+  display: block;
+  margin-block: var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.chat-shell .composer__hint:empty,
+.chat-shell .ask__hint:empty,
+.chat-shell #goal-action-msg:empty,
+.chat-shell #task-authority:empty,
+.chat-shell #question-status:empty,
+.chat-shell #answer-refresh-status:empty { display: none; }
+
+.chat-shell .composer__hint {
+  white-space: normal;
+  margin: var(--space-1) 0 0;
+}
+
+.chat-shell .composer__options,
+.chat-shell .ask__options {
+  margin-block-start: var(--space-2);
+}
+
+.chat-shell .composer__options > summary,
+.chat-shell .ask__options > summary,
+.chat-shell .cs-explore > summary {
+  display: list-item;
+  list-style: revert;
+  width: fit-content;
+  min-height: 40px;
+  align-content: center;
+  cursor: pointer;
+  color: var(--muted);
+  padding-inline: var(--space-1);
+}
+
+.chat-shell .composer__options > summary::before { content: none; }
+.chat-shell .composer__options[open] > details { margin-block: var(--space-2); }
+
+.chat-shell .file-selection {
+  min-width: 0;
+  margin-block: var(--space-2);
+}
+.chat-shell .file-selection__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  overflow-y: auto;
+  max-block-size: 7rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.chat-shell .file-selection__item {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.chat-shell .file-selection__name { overflow-wrap: anywhere; font-size: var(--text-sm); }
+.chat-shell .file-selection__meta { color: var(--muted); font-size: var(--text-xs); }
+.chat-shell .file-selection__remove { flex: none; min-height: 36px; }
+
+.chat-shell .ask__row { display: grid; grid-template-columns: minmax(0, 1fr); }
+.chat-shell .ask__field { width: 100%; min-width: 0; }
+.chat-shell #conversation-send-options { margin: var(--space-1) 0; }
+.chat-shell #conversation-send-options > summary {
+  min-height: 40px;
+  font-weight: var(--font-medium);
+}
+.chat-shell :is(#start-receipt-check, #reply-receipt-check) { margin-block-start: var(--space-1); }
+.chat-shell .ask__stop { min-height: 44px; }
+
+.chat-shell .task-files--featured,
+.chat-shell .answer-review-jump {
+  margin-block: var(--space-2) var(--space-4);
+  padding: var(--space-3);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.chat-shell .task-files--featured .task-files__list {
+  list-style: none;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.chat-shell .answer-priority { margin-block: var(--space-2) var(--space-4); }
+.chat-shell .answer-disclosure > summary {
+  padding-block: var(--space-2);
+  cursor: pointer;
+  color: var(--muted);
+}
+.chat-shell .chat-task-tools > summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.chat-shell .chat-task-tools { margin-block: var(--space-2); }
+
+@media (max-width: 600px) {
+  .chat-shell .cs-dock {
+    max-block-size: 51dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .chat-shell .composer__bar,
+  .chat-shell .ask__actions { gap: var(--space-1); }
+  .chat-shell .composer__mode { max-inline-size: 100%; }
+}
+
+.chat-shell .chat-conversation-header {
+  margin-block-end: var(--space-5);
+  border-bottom: 1px solid var(--hairline);
+  padding-block-end: var(--space-2);
+}
+.chat-shell .chat-conversation-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.chat-shell .chat-conversation-heading h1 {
+  margin: 0;
+  min-width: 0;
+  font-size: clamp(1.35rem, 3vw, 1.85rem);
+  font-weight: var(--font-semibold);
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+.chat-shell .convo :is(#current-request, #answer-panel, #question-panel) {
+  scroll-margin-block-start: var(--space-3);
+}
+.chat-shell .msg--user .bubble { max-width: min(100%, 42rem); }
+
+@media screen {
+  .chat-shell .prose :is(th, td) { min-inline-size: 7rem; }
+}
+
+@media (max-height: 650px) {
+  .chat-shell .cs-dock {
+    max-block-size: 51dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-shell .halt-banner__dot { animation: none; }
+}
+
+@media print {
+  .chat-shell .chat-conversation-header { display: none; }
+}
+
+.chat-shell .signoff__actions { flex-wrap: wrap; }
+.chat-shell .signoff__actions button {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+.chat-shell.theme-hicontrast .cs-list [aria-current="true"] { border-inline-start: 3px solid var(--brand); }
+@media (forced-colors: active) {
+  .chat-shell .cs-list [aria-current="true"] { border-inline-start: 3px solid Highlight; }
+}
+
+/* Completed work and printed answers */
+.chat-shell .task-files--featured .task-files__list { margin-block: 0; }
+
+.chat-shell .task-files__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding-block: var(--space-2);
+}
+
+.chat-shell .task-files__row + .task-files__row { border-top: 1px solid var(--hairline); }
+
+.chat-shell .task-files__identity {
+  display: grid;
+  flex: 1 1 min(12rem, 100%);
+  min-inline-size: 0;
+  gap: var(--space-1);
+}
+
+.chat-shell .task-files__identity > bdi { font-weight: var(--font-semibold); }
+.chat-shell .task-files__meta { font-size: var(--text-sm); }
+.chat-shell .task-files__meta > strong { color: var(--text); }
+
+.chat-shell .answer-actions {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.chat-shell .answer-action-menu {
+  flex: 0 1 auto;
+  max-inline-size: 100%;
+}
+
+.chat-shell .answer-action-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text);
+  min-block-size: 44px;
+}
+
+.chat-shell .answer-action-menu > summary::after { content: "▾"; margin-inline-start: var(--space-2); }
+.chat-shell .answer-action-menu[open] > summary::after { content: "▴"; }
+
+.chat-shell .answer-action-menu__items, .chat-shell .answer-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
+}
+
+.chat-shell #answer-final-file { display: block; max-inline-size: 100%; }
+.chat-shell #answer-panel a[aria-disabled="true"] { color: var(--muted); cursor: default; }
+.chat-shell :is(#feedback-saved, #feedback-msg, #signoff-msg, #answer-action-msg):empty { display: none; }
+.chat-shell .answer-feedback { margin-block-start: var(--space-3); }
+.chat-shell .answer-feedback > .feedback { margin-block-start: var(--space-1); }
+
+.chat-shell .answer-table-scroll, .chat-shell .deliverable__table-wrap {
+  overflow-x: auto;
+  max-inline-size: 100%;
+  overscroll-behavior-inline: contain;
+}
+
+.chat-shell :is(.answer-table-scroll, .deliverable__table-wrap):focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.chat-shell .prose .answer-table-scroll > table { display: table; overflow: visible; }
+.chat-shell .answer-table-scroll { margin-block-end: var(--space-4); }
+.chat-shell .answer-table-scroll > table { margin-block-end: 0; }
+.chat-shell .deliverable__table :is(th, td) {
+  min-inline-size: 7rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.chat-shell .answer-print-table { display: none; }
+
+@media print {
+  .chat-shell .answer-print-source { display: none !important; }
+  .chat-shell .answer-print-table { display: block; }
+  .chat-shell .answer-table-scroll { overflow: visible; }
+  .chat-shell .answer-print-table > table {
+    display: table;
+    width: 100%;
+    table-layout: fixed;
+    margin-block-start: 0;
+  }
+  .chat-shell .answer-print-table thead { display: table-header-group; }
+  .chat-shell .answer-print-table tr { break-inside: avoid; }
+  .chat-shell .answer-print-table caption { font-weight: 600; text-align: start; margin-block: 2mm; }
+  .chat-shell .deliverable__table :is(th, td) { min-inline-size: 0; }
+}

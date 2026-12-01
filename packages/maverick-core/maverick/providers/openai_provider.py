@@ -37,6 +37,17 @@ log = logging.getLogger(__name__)
 # OpenAI Chat Completions hard limit on the `tools` array. Requests with more
 # are rejected with a 400 ("Invalid 'tools': array too long"). Overridable for
 # providers/gateways with a different ceiling.
+def _unreadable_reply():
+    """A 200 reply whose body was not JSON (a proxy's or gateway's HTML page):
+    raised as a dropped connection so the retry loop tries again."""
+    import httpx
+    import openai
+
+    return openai.APIConnectionError(
+        message="The AI service's reply could not be read.",
+        request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions"))
+
+
 def _max_tools_setting() -> int:
     """``[models] openai_max_tools`` read at startup (env ``MAVERICK_OPENAI_MAX_TOOLS`` wins)."""
     from ..env_setting import env_or_config_int
@@ -63,7 +74,7 @@ _FIRST_MAX_COMPLETION_GPT = 5
 # The read side already credits usage.prompt_tokens_details.cached_tokens;
 # these get the write-side cache-friendly ordering below.
 _MODELS_WITH_AUTO_PROMPT_CACHE = (
-    "gpt-4.1", "o1", "o3", "o4", "gpt-5",
+    "gpt-4.1", "o1", "o3", "o4", "gpt-5", "gpt-6",
 )
 
 # OpenAI's automatic prompt cache only engages when the stable prefix is
@@ -350,15 +361,32 @@ class OpenAIClient:
         generation = _GPT_GENERATION.match(model)
         return bool(generation) and int(generation.group(1)) >= _FIRST_MAX_COMPLETION_GPT
 
+    # OpenAI: "Starting with GPT-5.4, Chat Completions does not support tool
+    # calling with reasoning_effort values other than none" (Migrate to the
+    # Responses API guide). Asking anyway cost every tool turn a rejected
+    # attempt, kept as an unknown charge. Other names (deployments, proxies)
+    # are remembered here after their first explicit rejection, per process.
+    _TOOL_REASONING_REJECTED: set[str] = set()
+
+    @classmethod
+    def _tool_reasoning_must_be_none(cls, model: str) -> bool:
+        if model in cls._TOOL_REASONING_REJECTED:
+            return True
+        match = re.match(r"gpt-(\d+)(?:\.(\d+))?(?!\d)", model or "")
+        return bool(match) and (int(match.group(1)), int(match.group(2) or 0)) >= (5, 4)
+
     @staticmethod
     def _is_reasoning_model(model: str) -> bool:
-        """True for models that accept ``reasoning_effort`` (o-series, gpt-5).
+        """True for models that accept ``reasoning_effort`` (o-series, gpt-5+).
 
         Narrower than ``_wants_max_completion``, which also covers gpt-4o/gpt-4.1
         — those want ``max_completion_tokens`` but are NOT reasoning models and
         reject ``reasoning_effort`` with a 400.
         """
-        return any(model.startswith(p) for p in ("o1", "o3", "o4", "gpt-5"))
+        if any(model.startswith(p) for p in ("o1", "o3", "o4", "gpt-5")):
+            return True
+        generation = _GPT_GENERATION.match(model or "")
+        return bool(generation) and int(generation.group(1)) >= _FIRST_MAX_COMPLETION_GPT
 
     @staticmethod
     def _reasoning_effort_for(thinking_budget: int | None) -> str | None:
@@ -517,8 +545,8 @@ class OpenAIClient:
         # with neither choices nor usage keeps the failover-eligible
         # "no choices" error below instead of the accounting error.
         no_choices = not getattr(resp, "choices", None)
-        if budget is not None and not (no_choices and not getattr(resp, "usage", None)):
-            usage = getattr(resp, "usage", None)
+        usage = getattr(resp, "usage", None)
+        if budget is not None and not (no_choices and not usage):
             if not usage and usage_required:
                 raise UsageAccountingError(
                     "OpenAI response missing token usage; cannot enforce budget"
@@ -565,15 +593,14 @@ class OpenAIClient:
                     "prompt_cache_hit_tokens",
                     missing_ok=True,
                 )
-            # These counts drive hard spend limits. A flaky gateway returning
-            # NaN/Inf/garbage has already billed the upstream call; accepting
-            # that as zero would fail open and let later calls bypass budget
-            # checks. Fail closed instead.
             default_count = None if usage_required else 0
             full_in = _strict_usage_count(
                 getattr(usage, "prompt_tokens", default_count), "prompt_tokens",
             )
             billable_in = max(full_in - cache_read_tok, 0)
+            out_tok = _strict_usage_count(
+                getattr(usage, "completion_tokens", default_count), "completion_tokens",
+            )
             # Bill cache reads at the provider's real discount, not Anthropic's
             # 0.1x budget default. OpenAI/o-series/gpt-5 auto-cache reads are
             # ~0.5x; DeepSeek (~0.1x) and Gemini (~0.25x implicit cache) are
@@ -581,15 +608,29 @@ class OpenAIClient:
             # over-billed at OpenAI's shallower rate.
             budget.record_tokens(
                 billable_in,
-                _strict_usage_count(
-                    getattr(usage, "completion_tokens", default_count), "completion_tokens",
-                ),
+                out_tok,
                 model=(price_model_prefix + model) if model else model,
                 cache_read_tok=cache_read_tok,
                 cache_read_mult=cls.CACHE_READ_MULT,
             )
             if estimated:
                 budget.mark_usage_estimated()
+        else:
+            cache_read_tok = 0
+            billable_in = 0
+            out_tok = 0
+            if usage is not None:
+                try:
+                    details = getattr(usage, "prompt_tokens_details", None)
+                    raw_cached = getattr(details, "cached_tokens", 0) if details is not None else 0
+                    if not raw_cached:
+                        raw_cached = getattr(usage, "prompt_cache_hit_tokens", 0) or 0
+                    cache_read_tok = max(int(raw_cached or 0), 0)
+                    full_in = max(int(getattr(usage, "prompt_tokens", 0) or 0), 0)
+                    billable_in = max(full_in - cache_read_tok, 0)
+                    out_tok = max(int(getattr(usage, "completion_tokens", 0) or 0), 0)
+                except (TypeError, ValueError):
+                    cache_read_tok = billable_in = out_tok = 0
         if no_choices:
             # Some OpenAI-compatible gateways (and OpenAI/Azure content-filter)
             # return an empty ``choices`` list on an upstream/filter error. An
@@ -631,11 +672,35 @@ class OpenAIClient:
         # check Anthropic values (e.g., 'tool_use', 'end_turn') branch correctly.
         raw_reason = choice.finish_reason or "stop"
         stop_reason = _FINISH_REASON_MAP.get(raw_reason, raw_reason)
+        try:
+            from ..observability import record_metric as _rm
+            _m = model or cls.DEFAULT_MODEL or "default"
+            _prov = (price_model_prefix.rstrip(":") or "openai")
+            _lbl = {"provider": _prov, "model": _m}
+            if billable_in:
+                _rm("llm_tokens", billable_in, labels={**_lbl, "direction": "input"})
+                _rm("llm_cache_tokens", billable_in, labels={**_lbl, "kind": "uncached"})
+            if out_tok:
+                _rm("llm_tokens", out_tok, labels={**_lbl, "direction": "output"})
+            if cache_read_tok:
+                _rm("llm_cache_tokens", cache_read_tok, labels={**_lbl, "kind": "read"})
+        except Exception:  # pragma: no cover -- metrics never break a turn
+            pass
+        if os.environ.get("MAVERICK_LOG_TURNS"):
+            import sys as _sys
+            _sys.stderr.write(
+                f"llm_turn model={model or 'default'} "
+                f"in={billable_in} out={out_tok} "
+                f"cache_read={cache_read_tok} cache_write=0 "
+                f"stop={stop_reason}\n"
+            )
+            _sys.stderr.flush()
         return LLMResponse(
             text=text,
             thinking=thinking,
             tool_calls=tool_calls,
             stop_reason=stop_reason,
+            cache_read_tokens=cache_read_tok,
             raw=resp,
         )
 
@@ -723,11 +788,30 @@ class OpenAIClient:
             )
         if oai_tools:
             kwargs["tools"] = oai_tools
+            if self._tool_reasoning_must_be_none(chosen_model):
+                kwargs["reasoning_effort"] = "none"
             # Forced / restricted tool selection and serialised calls.
             if mapped_choice is not None:
                 kwargs["tool_choice"] = mapped_choice
             if no_parallel:
                 kwargs["parallel_tool_calls"] = False
+        # Honour per-goal sampling_temperature() (Best-of-N diversity) and
+        # MAVERICK_TEMPERATURE for models that accept temperature (skip when
+        # active reasoning is set, which OpenAI reasoning models reject).
+        from .base import sampling_temperature
+        temp = sampling_temperature()
+        if temp is None:
+            from ..env_setting import env_or_config
+
+            raw_temp = env_or_config("MAVERICK_TEMPERATURE", "agent", "temperature")
+            if raw_temp:
+                try:
+                    temp = float(raw_temp)
+                except ValueError:
+                    temp = None
+        active_reasoning = self._is_reasoning_model(chosen_model) and kwargs.get("reasoning_effort") != "none"
+        if temp is not None and not active_reasoning:
+            kwargs["temperature"] = temp
         return kwargs
 
     @staticmethod
@@ -764,6 +848,8 @@ class OpenAIClient:
             return False
         log.warning("openai: provider requires reasoning_effort=none with function tools; retrying once")
         kwargs["reasoning_effort"] = "none"
+        if isinstance(kwargs.get("model"), str):
+            OpenAIClient._TOOL_REASONING_REJECTED.add(kwargs["model"])
         return True
 
     def _generation_timeout(self, kwargs: dict) -> dict:
@@ -775,6 +861,64 @@ class OpenAIClient:
         return generation_timeout(
             openai, tokens, environment=getattr(self, "_timeout_environment", None),
         )
+
+    @staticmethod
+    def _accumulate_stream_chunk(acc: dict[str, Any], chunk: Any, on_delta: Callable[[str], None]) -> None:
+        """Fold one OpenAI ChatCompletionChunk into ``acc`` and emit text deltas."""
+        usage = getattr(chunk, "usage", None)
+        if usage is not None:
+            acc["usage"] = usage
+        choices = getattr(chunk, "choices", None) or ()
+        if not choices:
+            return
+        acc["saw_choice"] = True
+        choice = choices[0]
+        finish = getattr(choice, "finish_reason", None)
+        if finish:
+            acc["finish_reason"] = finish
+        delta = getattr(choice, "delta", None)
+        if delta is None:
+            return
+        content = getattr(delta, "content", None)
+        if content:
+            acc["text"].append(content)
+            on_delta(content)
+        reasoning = getattr(delta, "reasoning_content", None)
+        if reasoning:
+            acc["thinking"].append(reasoning)
+        for tc in getattr(delta, "tool_calls", None) or ():
+            idx = getattr(tc, "index", 0)
+            entry = acc["tool_calls"].setdefault(idx, {"id": "", "name": "", "arguments": []})
+            if getattr(tc, "id", None):
+                entry["id"] = tc.id
+            fn = getattr(tc, "function", None)
+            if fn is not None:
+                if getattr(fn, "name", None):
+                    entry["name"] += fn.name
+                if getattr(fn, "arguments", None):
+                    entry["arguments"].append(fn.arguments)
+
+    @staticmethod
+    def _finalize_stream(acc: dict[str, Any]) -> Any:
+        if not acc["saw_choice"]:
+            return SimpleNamespace(choices=[], usage=acc["usage"])
+        tool_calls = [
+            SimpleNamespace(
+                id=entry["id"],
+                function=SimpleNamespace(
+                    name=entry["name"],
+                    arguments="".join(entry["arguments"]),
+                ),
+            )
+            for _idx, entry in sorted(acc["tool_calls"].items())
+        ] or None
+        msg = SimpleNamespace(
+            content="".join(acc["text"]),
+            reasoning_content="".join(acc["thinking"]) or None,
+            tool_calls=tool_calls,
+        )
+        choice = SimpleNamespace(message=msg, finish_reason=acc["finish_reason"])
+        return SimpleNamespace(choices=[choice], usage=acc["usage"])
 
     def complete(
         self,
@@ -788,23 +932,41 @@ class OpenAIClient:
         on_delta: Callable[[str], None] | None = None,
         tool_choice: dict | None = None,
     ) -> LLMResponse:
-        # on_delta accepted for Provider-protocol parity; this client doesn't
-        # stream token deltas (the Anthropic client does). Ignored, not error.
         # tool_choice is passed only when set so subclass _build_kwargs
         # overrides with the older signature keep working.
         kwargs = self._build_kwargs(
             system, messages, tools, max_tokens, model, thinking_budget,
             **({"tool_choice": tool_choice} if tool_choice else {}),
         )
+        if on_delta is not None:
+            kwargs["stream"] = True
+            kwargs["stream_options"] = {"include_usage": True}
         wait = self._generation_timeout(kwargs)
+
+        def _invoke():
+            raw = self._sync.chat.completions.create(**kwargs, **wait)
+            if on_delta is None or hasattr(raw, "choices"):
+                return raw
+            acc: dict[str, Any] = {
+                "text": [], "thinking": [], "tool_calls": {},
+                "finish_reason": None, "usage": None, "saw_choice": False,
+            }
+            for chunk in raw:
+                self._accumulate_stream_chunk(acc, chunk, on_delta)
+            return self._finalize_stream(acc)
 
         def request():
             try:
-                return sync_physical_attempt(lambda: self._sync.chat.completions.create(**kwargs, **wait))
+                return sync_physical_attempt(_invoke)
+            except json.JSONDecodeError as exc:
+                raise _unreadable_reply() from exc
             except Exception as exc:
                 if not self._disable_rejected_tool_reasoning(kwargs, exc):
                     raise
-                return sync_physical_attempt(lambda: self._sync.chat.completions.create(**kwargs, **wait))
+                try:
+                    return sync_physical_attempt(_invoke)
+                except json.JSONDecodeError as again:
+                    raise _unreadable_reply() from again
 
         resp = sync_retry(request, observe_attempts=False)
         # Meter under the id the caller admitted. A subclass may send another
@@ -827,21 +989,46 @@ class OpenAIClient:
         max_tokens: int = 4096,
         thinking_budget: int | None = None,
         model: str | None = None,
+        on_delta: Callable[[str], None] | None = None,
         tool_choice: dict | None = None,
     ) -> LLMResponse:
         kwargs = self._build_kwargs(
             system, messages, tools, max_tokens, model, thinking_budget,
             **({"tool_choice": tool_choice} if tool_choice else {}),
         )
+        if on_delta is not None:
+            kwargs["stream"] = True
+            kwargs["stream_options"] = {"include_usage": True}
         wait = self._generation_timeout(kwargs)
+
+        async def _invoke():
+            raw = await self._async.chat.completions.create(**kwargs, **wait)
+            if on_delta is None or hasattr(raw, "choices"):
+                return raw
+            acc: dict[str, Any] = {
+                "text": [], "thinking": [], "tool_calls": {},
+                "finish_reason": None, "usage": None, "saw_choice": False,
+            }
+            if hasattr(raw, "__aiter__"):
+                async for chunk in raw:
+                    self._accumulate_stream_chunk(acc, chunk, on_delta)
+            else:
+                for chunk in raw:
+                    self._accumulate_stream_chunk(acc, chunk, on_delta)
+            return self._finalize_stream(acc)
 
         async def request():
             try:
-                return await async_physical_attempt(lambda: self._async.chat.completions.create(**kwargs, **wait))
+                return await async_physical_attempt(_invoke)
+            except json.JSONDecodeError as exc:
+                raise _unreadable_reply() from exc
             except Exception as exc:
                 if not self._disable_rejected_tool_reasoning(kwargs, exc):
                     raise
-                return await async_physical_attempt(lambda: self._async.chat.completions.create(**kwargs, **wait))
+                try:
+                    return await async_physical_attempt(_invoke)
+                except json.JSONDecodeError as again:
+                    raise _unreadable_reply() from again
 
         resp = await async_retry(request, observe_attempts=False)
         # Meter under the id the caller admitted. A subclass may send another

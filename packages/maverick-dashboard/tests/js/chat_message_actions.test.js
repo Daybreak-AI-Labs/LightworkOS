@@ -69,6 +69,7 @@ async function projectionHarness(content = '<div id="result">Live answer</div>',
   // open: the test would fail, then the run would never finish.
   try {
     shell(window);
+    window.eval(template.slice(template.indexOf('    function cgText('), template.indexOf('    // Plain-language failure text')));
     window.eval(projectionScript);
     await settle();
   } catch (error) { window.close(); throw error; }

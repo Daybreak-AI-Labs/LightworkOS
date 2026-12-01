@@ -134,7 +134,8 @@
   // Navigation actions only: open a page, focus a control, or filter a list.
   // The server names the destination from a closed registry; nothing changes.
   var LINK_HREF = /^\/[a-z0-9/-]{0,159}(\?[a-z_]{1,20}=[a-z0-9_-]{1,40})?$/;
-  var FOCUS_ID = /^[a-z][a-z0-9-]{0,63}$/;
+  // Settings rows are named like sa-sandbox-task_folders-label.
+  var FOCUS_ID = /^[a-z][a-z0-9_-]{0,79}$/;
   var FOCUSABLE = 'input:not([type=hidden]):not([readonly]):not([disabled]), select:not([disabled]), ' +
     'textarea:not([readonly]):not([disabled]), button:not([disabled]), summary, a[href], [tabindex]:not([tabindex="-1"])';
   function focusControl(id) {
@@ -165,7 +166,13 @@
   function addMessage(role, text, actionLink) {
     var message = document.createElement("div");
     message.className = "mv-copilot__msg mv-copilot__msg--" + role;
-    message.textContent = String(text);
+    // An AI guide's reply can carry headings, lists and emphasis: render them
+    // safely (DOM nodes from text, no markup) instead of showing raw marks.
+    if (role === "bot" && window.lwMarkdown && typeof window.lwMarkdown.renderInto === "function") {
+      window.lwMarkdown.renderInto(message, String(text));
+    } else {
+      message.textContent = String(text);
+    }
     if (role === "bot" && actionLink && typeof actionLink.href === "string" &&
         LINK_HREF.test(actionLink.href) && typeof actionLink.label === "string") {
       var focus = typeof actionLink.focus === "string" && FOCUS_ID.test(actionLink.focus) ? actionLink.focus : "";
@@ -188,7 +195,7 @@
   }
   // Arriving from a Copilot link: focus the control it named, then tidy the address.
   (function focusFromAddress() {
-    var match = /^#lw-focus=([a-z][a-z0-9-]{0,63})$/.exec(window.location.hash || '');
+    var match = /^#lw-focus=([a-z][a-z0-9_-]{0,79})$/.exec(window.location.hash || '');
     if (!match) return;
     var run = function () {
       focusControl(match[1]);
@@ -417,7 +424,12 @@
       /^(?:(?:show(?: me)?|list) my (?:running|active|in.progress) tasks|(?:what|which) (?:of my )?tasks are (?:running|active|in.progress))(?: please)?$/.test(normalized) ||
       /^why (?:did|has|is) (?:my|this|the|goal|task|run|goal \d+|task \d+|run \d+) (?:goal |task |run )?(?:fail|failed|stop|stopped|blocked)(?: please)?$/.test(normalized) ||
       /^(?:what is (?:the status of )?(?:my |this |the )?(?:goal|task)(?: \d{1,18})?(?: status)?|(?:show|check) (?:my|this) (?:goal|task) status|how is (?:my|this) (?:goal|task) doing)(?: please)?$/.test(normalized) ||
-      /^(?:find|search for|look up) my task(?: called| named)? .{2,100}$/.test(normalized);
+      /^(?:find|search for|look up) my task(?: called| named)? .{2,100}$/.test(normalized) ||
+      // Code checks and evidence readiness: copilot_live_state._CODE_CHECKS and _EVIDENCE.
+      /^(?:what (?:was|has been) checked (?:on|in|for) (?:my |the )?(?:proposed )?code changes|(?:show|list) (?:my |the )?proposed code changes|(?:were|are|was) (?:my |the )?(?:proposed )?code changes? checked)(?: please)?$/.test(normalized) ||
+      /^(?:can tasks (?:run|finish) (?:here|in this workspace)|is (?:the |this workspace's )?(?:ai )?evidence (?:check|gateway|setup) (?:ready|working|blocking tasks)|why are (?:my |all )?tasks (?:held back|withheld)(?: in this workspace)?)(?: please)?$/.test(normalized) ||
+      // A task's own cost: the same questions copilot_live_state._TASK_COST reads.
+      /^(?:(?:how much (?:did|has|does)|what (?:did|does|has)) (?:my |this |the )?(?:goal|task|run)(?: #?\d{1,18})? cost(?: in (?:dollars|total))?(?: so far)?|(?:what is |what's )?the cost of (?:my |this |the )?(?:goal|task|run)(?: #?\d{1,18})?)(?:,? and why)?(?: please)?$/.test(normalized);
   }
   window.addEventListener('focus', expireRecent);
   document.addEventListener('visibilitychange', expireRecent);
@@ -428,10 +440,19 @@
     input.value = ''; note.textContent = 'Recent chat cleared from this tab. An earlier request may still finish, but its reply will not appear here.'; input.focus();
   });
 
-  function open() {
+  function canRestoreFocus(element) {
+    if (!element || !element.isConnected || element.disabled || element.closest('[hidden], [inert]')) return false;
+    for (var node = element; node.parentElement; node = node.parentElement) {
+      var parent = node.parentElement;
+      if (parent.tagName === 'DETAILS' && !parent.open && node.tagName !== 'SUMMARY') return false;
+    }
+    return !element.checkVisibility || element.checkVisibility({visibilityProperty:true});
+  }
+
+  function open(trigger) {
     generation += 1;
     expireRecent();
-    opener = document.activeElement;
+    opener = trigger;
     panel.hidden = false;
     fab.setAttribute("aria-expanded", "true");
     pageTriggers.forEach(function (trigger) { trigger.setAttribute("aria-expanded", "true"); });
@@ -444,8 +465,8 @@
 
   function close() {
     var destination = document.activeElement;
-    var nativeFocus = destination && destination !== document.body && destination !== fab &&
-      !panel.contains(destination) && destination.isConnected && !destination.closest('[hidden]') && !destination.disabled;
+    var nativeFocus = destination !== document.body && destination !== document.documentElement &&
+      !panel.contains(destination) && canRestoreFocus(destination);
     if (sending) note.textContent = "The earlier request may still finish on the server. Its reply will not appear after closing; sending again starts a new request.";
     generation += 1; sending = false; input.readOnly = false; sendButton.disabled = false; sendButton.removeAttribute('aria-busy');
     if (controller()) controller().release();
@@ -455,19 +476,19 @@
     panel.hidden = true;
     fab.setAttribute("aria-expanded", "false");
     pageTriggers.forEach(function (trigger) { trigger.setAttribute("aria-expanded", "false"); });
-    if (!nativeFocus && opener && opener.isConnected && typeof opener.focus === "function") opener.focus();
+    if (!nativeFocus) (canRestoreFocus(opener) ? opener : fab).focus();
   }
 
-  fab.addEventListener("click", function () { panel.hidden ? open() : close(); });
+  function toggle(event) {
+    if (!panel.hidden) { close(); return; }
+    if (document.body.classList.contains("cs-drawer-open")) document.getElementById("cs-menu-close")?.click();
+    if (document.body.classList.contains("nav-open")) document.getElementById("nav-toggle")?.click();
+    open(event.currentTarget);
+  }
+  fab.addEventListener("click", toggle);
   fab.dataset.copilotReady = "true";   // lightwork-ui.js stops holding its clicks
   pageTriggers.forEach(function (trigger) {
-    trigger.addEventListener("click", function () {
-      if (document.body.classList.contains("cs-drawer-open")) {
-        var closeMenu = document.getElementById("cs-menu-close");
-        if (closeMenu) closeMenu.click();
-      }
-      panel.hidden ? open() : close();
-    });
+    trigger.addEventListener("click", toggle);
   });
   closeButton.addEventListener("click", close);
   document.addEventListener("keydown", function (event) {

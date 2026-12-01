@@ -11,6 +11,8 @@
   const SIDE = {for: 'The case for', against: 'The case against'};
   const VERDICT = {for: 'The judge found the case for stronger.', against: 'The judge found the case against stronger.', draw: 'The judge found both sides equally strong.'};
   let current = null, pending = null, reviewed = null, generation = 0, busy = false, dirty = false, recovery = null, ownsSelection = false;
+  const originalLink = new URLSearchParams(location.search).get('viewpoints_request');
+  let linkedOperation = /^[a-f0-9]{32}$/.test(originalLink || '') ? originalLink : null;
   function product(node, text, values) {
     if (window.LightworkI18n) window.LightworkI18n.set(node, text, values);
     else node.textContent = text.replace(/\{(\w+)\}/g, (_, key) => values && values[key] !== undefined ? values[key] : _);
@@ -114,6 +116,7 @@
     try {
       const row = await request('/requests/' + operation); if (started !== generation) return;
       if (row.context !== current.context) {changed(); return;}
+      linkedOperation = null;
       remember(operation, row.context); showOriginal(row); if (select) selection(operation);
       if (!row.confirmed && row.worker === 'running') setTimeout(() => {if (started === generation) readOriginal(operation, false);}, 1500);
     } catch (error) {if (started === generation) {if (error.accessChanged) {changed(); return;} say('The original answer could not be checked. Nothing was repeated; your entered question is kept.');}}
@@ -149,9 +152,13 @@
   [question, rounds, forSide, againstSide].forEach(node => node.addEventListener('input', () => {invalidate(); dirty = !!question.value || !!forSide.value || !!againstSide.value;}));
   picker.addEventListener('change', () => {if (picker.value) void readOriginal(picker.value);});
   original.addEventListener('click', () => {if (pending) void readOriginal(pending.operation);});
-  refresh.addEventListener('click', () => void load());
+  async function refreshOriginal() {
+    await load();
+    if (current && linkedOperation) await readOriginal(linkedOperation);
+  }
+  refresh.addEventListener('click', () => void refreshOriginal());
   function changed() {
-    generation++; current = pending = null; invalidate(); dirty = false;
+    generation++; current = pending = linkedOperation = null; invalidate(); dirty = false;
     if (recovery) {recovery.dispose(); recovery.panel.remove(); recovery = null;}
     question.value = forSide.value = againstSide.value = ''; rounds.value = '2'; picker.replaceChildren(); result.replaceChildren(); result.hidden = true;
     setup.hidden = true;
@@ -163,6 +170,20 @@
   document.addEventListener('lightwork:copilot-context-changed', event => {if (event.detail?.reason !== 'selection') changed(event);});
   document.addEventListener('lightwork:copilot-selection', event => {if (event.detail?.selection?.kind !== 'viewpoints') ownsSelection = false;});
   document.addEventListener('lightwork:product-operation-complete', event => {if (event.detail?.operation === 'tasks.get_viewpoints') {invalidate(); if (!busy) void load();}});
-  const initial = new URLSearchParams(location.search).get('viewpoints_request');
-  void load().then(() => {if (current && /^[a-f0-9]{32}$/.test(initial || '')) {document.getElementById('viewpoints').open = true; void readOriginal(initial);}});
+  const host = document.getElementById('viewpoints');
+  if (linkedOperation) {
+    for (let panel = host; panel; panel = panel.parentElement) {
+      if (panel.tagName === 'DETAILS') panel.open = true;
+    }
+    void refreshOriginal();
+  } else if (host && host.tagName === 'DETAILS' && !host.open) {
+    function startWhenOpened() {
+      if (!host.open) return;
+      host.removeEventListener('toggle', startWhenOpened);
+      void load();
+    }
+    host.addEventListener('toggle', startWhenOpened);
+  } else {
+    void load();
+  }
 })();

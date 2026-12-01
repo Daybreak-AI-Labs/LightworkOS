@@ -23,6 +23,15 @@ from .draft_api import context_for
 PURPOSE = "lightwork.chat-alternative.v1"
 TTL = 600
 LABELS = {"retry": "Try again", "edit": "Edit and resend", "branch": "Branch from here"}
+STARTED = "Started a separate conversation. Open it to follow its progress; if its AI work cannot start, the conversation says why."
+_PROGRESS = {"pending": "Its AI work is about to start. Do not repeat this request; open the conversation to follow it.",
+             "running": "Its AI work is running. Open the conversation to follow its progress.",
+             "active": "Its AI work is running. Open the conversation to follow its progress.",
+             "done": "Its AI work finished. Open the conversation to read the answer.",
+             "completed": "Its AI work finished. Open the conversation to read the answer.",
+             "failed": "Its AI work stopped. Open the conversation to read why.",
+             "blocked": "Its AI work stopped. Open the conversation to read why.",
+             "cancelled": "Its AI work was stopped. Open the conversation to read what was kept."}
 NOTICE = "This creates a separate conversation. The original messages, answers and completed actions stay unchanged. Answer only generates text without taking actions. Allowing actions starts new work under your current permissions and may repeat earlier changes; it cannot undo them. AI use counts toward current spending and time limits."
 
 
@@ -69,6 +78,18 @@ def _caps():
     return api._rest_goal_limits(GoalIn(title="Conversation alternative"))
 
 
+def _own_caps(base, body):
+    """The reviewed caps, lowered by the person's own limits for this attempt.
+
+    Checked like the main composer's fields (refused above the workspace
+    limit); each can only narrow a cap, and the run's Budget enforces them."""
+    from maverick.runner import clamp_task_limit
+
+    own = api.person_task_limits(body.get("max_dollars") or "", body.get("max_minutes") or "")
+    return {**base, "max_dollars": clamp_task_limit(own.get("max_dollars"), base["max_dollars"]),
+            "max_wall_seconds": clamp_task_limit(own.get("max_wall_seconds"), base["max_wall_seconds"])}
+
+
 def _source(request, goal, action, at_turn=None, *, connection=None):
     def authorize(value):
         auth.assert_goal_access(request, value)
@@ -111,9 +132,10 @@ def review(request, body):
         if not body["message"].strip():
             raise HTTPException(422, "Write the message for this separate conversation.")
         now = time.time()
+        base = _caps()
         value = {"purpose": PURPOSE, "operation": secrets.token_hex(16), "authority": before,
                  "reviewed_at": now, "expires": now + TTL, "source": material, "message": body["message"],
-                 "answer_only": body["answer_only"], "caps": _caps()}
+                 "answer_only": body["answer_only"], "caps": _own_caps(base, body), "base_caps": base}
         token = crypto_at_rest.seal_to_str(json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
         if not crypto_at_rest.is_sealed_str(token) or len(token) > 1048576:
             raise HTTPException(413, "This full conversation is too large for a protected review. Nothing was created; start a new conversation with explicitly chosen context.")
@@ -154,11 +176,16 @@ def original(request, token):
     if goal is None or goal.owner != before["actor"]:
         raise HTTPException(409, "The retained admission's conversation is unavailable. Nothing was repeated.")
     authority(request, before["context"])
+    if receipt["state"] in {"dispatching", "dispatched"}:
+        # Nothing marks a started submission "dispatched"; the conversation's
+        # own status says whether its AI work ran.
+        progress = _PROGRESS.get(goal.status, "Open the conversation to read its current progress.")
+        return {"context": before["context"], "confirmed": True, "state": receipt["state"],
+                "goal": goal.id, "href": f"/chat/goal/{goal.id}",
+                "message": "Your original request created this separate conversation. No second attempt was started. " + progress}
     dispatch = {"draft": "AI work has not been confirmed as started; open its draft recovery controls.",
                 "admitted": "AI work has not been confirmed as started; open its draft recovery controls.",
                 "ready": "AI work has not been confirmed as started; open its draft recovery controls.",
-                "dispatching": "The start was reserved, but its dispatch outcome is unconfirmed. Do not repeat this request.",
-                "dispatched": "Its dispatch was recorded. Open the conversation to read its current progress.",
                 "rejected": "Preparation was refused. Open the conversation to read the actual reason."}
     return {"context": before["context"], "confirmed": True, "state": receipt["state"],
             "goal": goal.id, "href": f"/chat/goal/{goal.id}",
@@ -178,20 +205,21 @@ def apply(request, token):
         return previous, None
     with authority_effect_fence():
         before = authority(request, value["authority"]["context"], write=True)
-        if before != value["authority"] or _caps() != value["caps"]:
+        reviewed_base = value.get("base_caps", value["caps"])
+        if before != value["authority"] or _caps() != reviewed_base:
             raise HTTPException(409, "Your access or operating limits changed. Your draft is kept; review current choices again.")
         api.require_provider_or_400()
         from .app import check_goal_rate_limit
         check_goal_rate_limit(request)
         def guard(connection):
             if (time.time() >= value["expires"] or authority(request, before["context"], write=True) != before
-                    or _caps() != value["caps"]):
+                    or _caps() != reviewed_base):
                 raise HTTPException(409, "This review expired or your access changed while waiting. Nothing was started; review current choices again.")
             current = _source(request, value["source"]["goal_id"], value["source"]["action"],
                               value["source"].get("at_turn"), connection=connection)
             if digest(current) != digest(value["source"]):
                 raise HTTPException(409, "A conversation message, file or permission changed after review. Nothing was started; your edited message is kept.")
-            if (authority(request, before["context"], write=True) != before or _caps() != value["caps"]
+            if (authority(request, before["context"], write=True) != before or _caps() != reviewed_base
                     or time.time() >= value["expires"]):
                 raise HTTPException(409, "This review expired or your access changed while waiting. Nothing was started; review current choices again.")
         try:
@@ -209,4 +237,7 @@ def apply(request, token):
             background.add_task(dispatch, _shared._world(), receipt, run_goal_in_background_async, receipt["goal_id"],
                 **caps, conversation_id=receipt["detail"]["conversation_id"], channel="dashboard",
                 user_id=auth.execution_user_id_from_request(request), allowed_suites=auth.caller_suites(request))
+            # This request created the conversation and asked it to start (after
+            # this response). "No second attempt" is only true of a repeat.
+            return {**original(request, token), "message": STARTED}, background
         return original(request, token), background

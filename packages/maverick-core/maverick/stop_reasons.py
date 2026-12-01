@@ -70,7 +70,10 @@ _PROJECTED = re.compile(
     rf"projected {_AMOUNT} > {_AMOUNT} \(spent {_AMOUNT}(?: \+ in-flight {_AMOUNT})? "
     rf"\+ est {_AMOUNT} for this call\)")
 _SPENT = re.compile(rf"^{_AMOUNT} > {_AMOUNT}")
-_WALL = re.compile(r"wall time (\d+)s >= (\d+)s")
+# Every wording the kernel uses for a wall-clock stop: Budget.check ("wall time
+# 60s >= 60s"), the agent's dispatch check ("wall time 61s > 60s") and its hard
+# interrupt of an in-flight call ("wall-clock cap 60s reached mid-model-call").
+_WALL = re.compile(r"wall time \d+s >=? (\d+)s|wall-clock cap (\d+)s reached")
 _TOOL_CEILING = re.compile(r"Spend for (.+?) used the per-call safety ceiling")
 _MODEL_CEILING = re.compile(r"Spend for (.+?) used the safety ceiling because it has no price set")
 #: Settings > Spending per task, where the spending limit per task is set.
@@ -78,6 +81,10 @@ TASK_LIMIT_HREF = "/settings#settings-task-limit"
 #: Settings > Models > Prices for paid tool services.
 TOOL_PRICES_HREF = "/settings#settings-tool-prices"
 TIME_LIMIT_HREF = "/settings/all?id=budget.max_wall_seconds"
+#: The task page offers a spending limit for the next attempt right beside
+#: this advice, so Settings is the second choice, not the only one.
+_RAISE_TASK_SPENDING = ("Try again with a higher spending limit for this attempt, "
+                        "or raise the spending limit per task in Settings.")
 
 
 def _money(value: str) -> float:
@@ -121,8 +128,19 @@ def budget_stop_facts(detail: str) -> BudgetStopFacts:
         return BudgetStopFacts("spent", _money(m.group(2)), _money(m.group(1)),
                                ceiling_tools=tools, ceiling_models=models)
     if m := _WALL.search(text):
-        return BudgetStopFacts("time", wall_cap=float(m.group(2)))
+        return BudgetStopFacts("time", wall_cap=float(m.group(1) or m.group(2)))
     return BudgetStopFacts("other", ceiling_tools=tools, ceiling_models=models)
+
+
+def _time_ran_out(budget) -> bool:
+    """The wall-clock cap is used up while the spending cap is not."""
+    try:
+        wall_cap = budget.max_wall_seconds
+        if wall_cap is None or budget.elapsed() < wall_cap:
+            return False
+        return budget.max_dollars is None or budget.dollars < budget.max_dollars
+    except (AttributeError, TypeError):
+        return False
 
 
 def _ceiling_sentences(facts: BudgetStopFacts) -> list[str]:
@@ -153,14 +171,19 @@ def _metered_limits(budget) -> str:
     return ", ".join(limits) or "a configured usage limit"
 
 
-def budget_stop_text(budget, goal_id, detail: str = "") -> str:
+def budget_stop_text(budget, goal_id, detail: str = "", *, waiting_for_approval: bool = False) -> str:
     """The stop message for a task that reached its own spending or time limit.
 
     ``detail`` is the kernel's ``BudgetExceeded`` text. It names the cap, the
     spend, the refused call's estimate and any safety ceiling behind it; the
     message keeps those facts instead of only what the meter shows.
+    ``waiting_for_approval``: a step was still parked for a person's decision,
+    which is why the time ran out; the message says so.
     """
     facts = budget_stop_facts(detail)
+    if facts.limit == "other" and _time_ran_out(budget):
+        facts = BudgetStopFacts("time", wall_cap=float(budget.max_wall_seconds),
+                                ceiling_tools=facts.ceiling_tools, ceiling_models=facts.ceiling_models)
     cap = facts.cap if facts.cap is not None else budget.max_dollars
     spent = facts.spent if facts.spent is not None else budget.dollars
     if facts.limit == "projected":
@@ -174,6 +197,8 @@ def budget_stop_text(budget, goal_id, detail: str = "") -> str:
         lines = [f"Stopped: this goal hit your spending limit (${spent:.2f} of ${cap:.2f} cap used)."]
     elif facts.limit == "time":
         lines = [f"Stopped: this goal hit your time limit ({_duration(facts.wall_cap or 0)})."]
+        if waiting_for_approval:
+            lines.append(_WAITED_FOR_APPROVAL)
     else:
         lines = [f"Stopped: this goal hit your spending or time limit ({_metered_limits(budget)})."]
     lines.extend(_ceiling_sentences(facts))
@@ -193,6 +218,7 @@ _STOP_PROJECTED = re.compile(
     rf"before its next step \({_AMOUNT} of {_AMOUNT} cap used\)\.\s*The next step was estimated "
     rf"at {_AMOUNT}, which would bring spending to {_AMOUNT}")
 _STOP_SPENT = re.compile(rf"hit your spending limit \({_AMOUNT} of {_AMOUNT} cap used\)")
+_WAITED_FOR_APPROVAL = "A step was still waiting for approval when time ran out, so it did not run."
 _STOP_TIME = re.compile(r"hit your time limit \(([^)]+)\)")
 _STOP_TOOL = re.compile(r"(?m)^(.+?) has no price set, so Lightwork counted each call")
 _STOP_MODEL = re.compile(r"(?m)^(.+?) has no price set, so Lightwork used a safety ceiling")
@@ -201,8 +227,14 @@ _STOP_MODEL = re.compile(r"(?m)^(.+?) has no price set, so Lightwork used a safe
 def _task_limit_reason(text: str, technical: str) -> StopReason | None:
     """A specific explanation for a stop at the task's own limit, else None."""
     if m := _STOP_TIME.search(text):
-        return StopReason("spending_limit", f"This task reached its time limit of {m.group(1)}.",
-                          "Raise the time limit per task in Settings, then resume this task.",
+        if _WAITED_FOR_APPROVAL in text:
+            return StopReason("time_limit", f"This task reached its time limit of {m.group(1)} "
+                              "while a step waited for approval. That step did not run.",
+                              "Start it again and decide its approvals sooner, or raise the time "
+                              "limit per task.", TIME_LIMIT_HREF, "Open Time limit per task", technical)
+        return StopReason("time_limit", f"This task reached its time limit of {m.group(1)}. "
+                          "Its recorded work is kept.",
+                          "Start it again with a longer time limit, or raise the time limit per task.",
                           TIME_LIMIT_HREF, "Open Time limit per task", technical)
     if m := _STOP_PROJECTED.search(text):
         spent, cap, estimate, projected = m.groups()
@@ -227,7 +259,7 @@ def _task_limit_reason(text: str, technical: str) -> StopReason | None:
             f"Set the price for {model} in Settings, then resume this task. You can also raise the spending limit per task.",
             "/settings#settings-model-prices", "Review model prices", technical)
     return StopReason("spending_limit", message,
-                      "Raise the spending limit per task in Settings, then resume this task.",
+                      _RAISE_TASK_SPENDING,
                       TASK_LIMIT_HREF, "Open Spending per task", technical)
 
 
@@ -269,6 +301,23 @@ _RULES: tuple[tuple[str, re.Pattern[str], str, str, str | None, str | None], ...
         "Lightwork restarted while this task was running.",
         "Review the saved work and any changes already made before trying again. This task will not restart on its own.",
         None, None,
+    ),
+    (
+        "workspace_access",
+        _rx(r"^start_refused:workspace_access$"),
+        "This task did not start because your account is not a member of this workspace "
+        "with permission to run tasks. No AI work was started and nothing was spent.",
+        "Ask a workspace administrator to add you to this workspace on the People page, then try again.",
+        "/users", "Open People",
+    ),
+    (
+        "workspace_access",
+        _rx(r"^start_refused:access$"),
+        "This task did not start because your account can no longer use a message or file it copies. "
+        "No AI work was started and nothing was spent.",
+        "Start a new conversation with the messages and files you can use now, "
+        "or ask a workspace administrator for access.",
+        "/chat", "Start a new conversation",
     ),
     (
         "provider_authentication",
@@ -366,7 +415,7 @@ _RULES: tuple[tuple[str, re.Pattern[str], str, str, str | None, str | None], ...
         _rx(r"spend cap", r"spending limit", r"budget exhausted", r"of \$[\d.,]+ cap",
             r"BudgetExceeded", r"hit your spending or time limit"),
         "This task reached its spending or time limit.",
-        "Raise the spending limit per task in Settings, then resume this task.",
+        _RAISE_TASK_SPENDING,
         TASK_LIMIT_HREF, "Open Spending per task",
     ),
     (
@@ -541,6 +590,34 @@ def _bounded(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+# A line that only tells a terminal user how to resume ("Resume with a higher
+# cap: maverick resume 54 --max-dollars <higher>"). The CLI prints the kernel
+# text as is; product surfaces offer their own Resume and Try again controls.
+_TERMINAL_RESUME_LINE = re.compile(r"(?m)^[^\n:]*:\s*`?maverick resume \d+[^\n]*\n?")
+
+
+_DECISION_ONE = re.compile(r"^Waiting for a person to decide: (?P<question>.+)$", re.DOTALL)
+_DECISION_MANY = re.compile(r"^Waiting for a person to make (?P<count>\d+) decisions\.$")
+
+
+def _decision_reason(text: str, technical: str) -> StopReason | None:
+    """A run waiting on a person's choice (``decision_requests.waiting_text``).
+
+    It is not stopped for good: it continues with the chosen option. Try again
+    would start it over and drop the pending choice, so the next step is
+    Approvals, where the choice is made.
+    """
+    action = ("Choose an option on the Approvals page. The task continues with your "
+              "choice; you do not need to start it again.")
+    if m := _DECISION_ONE.match(text):
+        message = "This task is waiting for a decision: " + _bounded(m.group("question").strip(), _MESSAGE_LIMIT)
+    elif m := _DECISION_MANY.match(text):
+        message = f"This task is waiting for {m.group('count')} decisions."
+    else:
+        return None
+    return StopReason("decision_waiting", message, action, "/approvals", "Open Approvals", technical)
+
+
 def explain_stop(raw: str | None, *, status: str | None = None) -> StopReason:
     """Map the kernel's stop text to a :class:`StopReason`.
 
@@ -550,7 +627,7 @@ def explain_stop(raw: str | None, *, status: str | None = None) -> StopReason:
     """
     del status  # every stopped status is explained the same way today
     text = (raw or "").strip()
-    technical = _bounded(text, RAW_TEXT_LIMIT)
+    technical = _bounded(_TERMINAL_RESUME_LINE.sub("", text), RAW_TEXT_LIMIT)
     if not text:
         return StopReason("other", _GENERIC_MESSAGE, _GENERIC_ACTION)
     evidence = _evidence_stop(text, technical)
@@ -558,6 +635,8 @@ def explain_stop(raw: str | None, *, status: str | None = None) -> StopReason:
         return evidence
     if (task_limit := _task_limit_reason(text, technical)) is not None:
         return task_limit
+    if (decision := _decision_reason(text, technical)) is not None:
+        return decision
     for kind, pattern, message, action, link, label in _RULES:
         if pattern.search(text):
             return StopReason(kind, message, action, link, label, technical)

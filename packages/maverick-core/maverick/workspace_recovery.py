@@ -3033,8 +3033,9 @@ def _reconcile_bootstrap_databases(
         if not backup._is_sqlite_file(db):
             continue
         relative = db.relative_to(stage).as_posix()
-        connection = sqlite3.connect(str(backup._filesystem_path(db)))
+        connection = sqlite3.connect(str(backup._filesystem_path(db)), timeout=30.0)
         try:
+            connection.execute("PRAGMA busy_timeout=30000")
             classified_sources.add(relative)
             policy = authority_policy(relative, is_sqlite=True)
             connection.execute("BEGIN IMMEDIATE")
@@ -3605,8 +3606,9 @@ def _resolve_job_item(item: dict, *, disposition: str, now: float) -> None:
         job_id = int(item["record_id"])
     except (TypeError, ValueError) as exc:
         raise RecoveryError("The restored job identity is invalid.") from exc
-    connection = sqlite3.connect(str(backup._filesystem_path(path)))
+    connection = sqlite3.connect(str(backup._filesystem_path(path)), timeout=30.0)
     try:
+        connection.execute("PRAGMA busy_timeout=30000")
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
             "SELECT kind, payload, status FROM jobs WHERE id=?", (job_id,)
@@ -3756,8 +3758,9 @@ def complete_reconciliation(*, isolated: bool, actor: str) -> dict:
                 _verify_reconciliation_source(item)
                 continue
             path = _job_item_path(item)
-            connection = sqlite3.connect(str(backup._filesystem_path(path)))
+            connection = sqlite3.connect(str(backup._filesystem_path(path)), timeout=30.0)
             try:
+                connection.execute("PRAGMA busy_timeout=30000")
                 row = connection.execute(
                     "SELECT status FROM jobs WHERE id=?", (int(item["record_id"]),)
                 ).fetchone()

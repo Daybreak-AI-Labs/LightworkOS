@@ -11,6 +11,8 @@
     }
   }
   function shown(value) { return typeof value === 'string' ? value : JSON.stringify(value); }
+  // The plain wording the server adds (option names, On/Off); the recorded value otherwise.
+  function shownText(item, side) { var text = item[side + '_text']; return typeof text === 'string' && text ? text : shown(item[side]); }
   function pickReview(plan, changes) {
     return new Promise(function (resolve) {
       var dialog = document.createElement('dialog'); dialog.className = 'settings-review panel';
@@ -26,8 +28,8 @@
       });
       plan.items.forEach(function (item) {
         var section = document.createElement('section'), title = document.createElement('h3'); title.textContent = item.label + (item.automatic ? ' (dependent change)' : ''); section.appendChild(title);
-        var detail = document.createElement('p'); detail.textContent = item.scope + ': ' + item.source + ' to ' + item.resulting_source + '. ' + item.timing + '. Affects: ' + item.affected + '. Area: ' + item.area + '.'; section.appendChild(detail);
-        var before = document.createElement('pre'); before.textContent = 'Before: ' + shown(item.before) + '\nAfter: ' + shown(item.after); section.appendChild(before); dialog.appendChild(section);
+        var detail = document.createElement('p'); detail.textContent = item.scope + '. Now: ' + item.source + '. After saving: ' + item.resulting_source + '. ' + item.timing + '. Affects: ' + item.affected + '. Area: ' + item.area + '.'; section.appendChild(detail);
+        var before = document.createElement('pre'); before.textContent = 'Before: ' + shownText(item, 'before') + '\nAfter: ' + shownText(item, 'after'); section.appendChild(before); dialog.appendChild(section);
       });
       plan.warnings.forEach(function (warning) { var p = document.createElement('p'); p.textContent = warning.label + ': ' + warning.warning; dialog.appendChild(p); });
       var error = document.createElement('p'); error.setAttribute('role','status'); dialog.appendChild(error);
@@ -103,9 +105,16 @@
       } else if (button.hasAttribute('data-history')) {
         var history = await call('/api/v1/settings/history'), list = panel.querySelector('[data-history-items]'); list.replaceChildren();
         history.items.forEach(function (item) {
-          var row=document.createElement('li'), text=document.createElement('p'); text.textContent=item.label + ' - ' + item.actor + ' - ' + item.at;
-          var detail=document.createElement('pre');detail.textContent='Before: ' + shown(item.before) + '\nAfter: ' + shown(item.after) + '\nRevision: ' + (item.before_revision || 'not recorded on legacy entries') + ' to ' + (item.after_revision || 'not recorded');
+          var row=document.createElement('li'), text=document.createElement('p'); text.textContent=item.label + ' - ' + item.actor + ' - ' + (window.mvTimeAbsolute && !isNaN(Date.parse(item.at)) ? window.mvTimeAbsolute(Date.parse(item.at) / 1000) : item.at);
+          var detail=document.createElement('pre');detail.textContent='Before: ' + shownText(item, 'before') + '\nAfter: ' + shownText(item, 'after');
           row.appendChild(text);row.appendChild(detail);
+          if(item.before_revision||item.after_revision){
+            // Settings-version fingerprints are for support; shortened, behind a toggle.
+            var brief=function(value){return value?String(value).slice(0,8)+'…':'not recorded';};
+            var technical=document.createElement('details'),summary=document.createElement('summary'),versions=document.createElement('p');
+            summary.textContent='Technical details';versions.textContent='Settings version: '+brief(item.before_revision)+' to '+brief(item.after_revision);
+            technical.appendChild(summary);technical.appendChild(versions);row.appendChild(technical);
+          }
           if(item.restorable){var restore=document.createElement('button');restore.type='button';restore.className='btn btn--ghost';restore.textContent='Review restore';restore.addEventListener('click',async function(e){e.stopPropagation();restore.disabled=true;try{await saveExternal([{id:item.id,value:item.restore_value}],history.revision,status);}catch(failure){status.textContent=failure.message;}finally{restore.disabled=false;}});row.appendChild(restore);}
           list.appendChild(row);
         });status.textContent=history.coverage;

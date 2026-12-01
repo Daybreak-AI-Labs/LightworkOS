@@ -86,13 +86,36 @@ def test_core_tool_names_per_role():
     kernel = CORE_TOOL_NAMES - {"apply_patch", "ast_edit", "preview_diff", "repo_map", "dep_graph"}
     for core in (orch, coder, researcher, worker):
         assert kernel <= core
-        assert 30 <= len(core) <= 46, sorted(core)
+        # 47: deliver_file joined the core so a requested file can reach the
+        # person; agents told to call it could not see it. 48:
+        # propose_schedule, so "every Monday at 9am ..." is not a dead end.
+        assert 30 <= len(core) <= 48, sorted(core)
     assert orch >= CORE_TOOL_NAMES and coder >= CORE_TOOL_NAMES
     assert {"spawn_subagent", "spawn_swarm", "spawn_specialist", "list_specialists"} <= orch
     assert {"apply_patch", "repo_map", "dep_graph", "preview_diff"} <= coder
     assert {"arxiv", "wikipedia", "citation_verifier"} <= researcher
     assert "apply_patch" not in worker and "arxiv" not in worker
     assert core_tool_names("worker", extra=["scan_finance_anomalies"]) == worker | {"scan_finance_anomalies"}
+
+
+def test_writing_roles_are_not_offered_code_running_tools_up_front(ctx, monkeypatch):
+    """Live goals 34 and 49: a plain writing task's writer drafted its note
+    inside 'Run one Python script', a high-risk approval, and the wait and
+    extra steps used the task's whole spending limit. Prose roles are not shown
+    shell or code_exec up front; they stay discoverable, and other roles keep them."""
+    from maverick.tools import core_tool_names
+
+    for role in ("writer", "summarizer", "translator"):
+        assert not {"shell", "code_exec"} & core_tool_names(role), role
+        assert {"write_file", "read_file", "compute", "find_tools"} <= core_tool_names(role)
+    for role in ("orchestrator", "worker", "analyst", "coder", "researcher"):
+        assert {"shell", "code_exec"} <= core_tool_names(role), role
+    monkeypatch.setenv("MAVERICK_CODE_EXEC", "1")
+    _config(monkeypatch)
+    writer = _agent(ctx, "writer")
+    assert "code_exec" in {t.name for t in writer.tools.all()}
+    assert not {"shell", "code_exec"} & _offered(writer)
+    assert "code_exec" in _offered(_agent(ctx, "analyst"))
 
 
 # ------------------------------------------------------------ per role

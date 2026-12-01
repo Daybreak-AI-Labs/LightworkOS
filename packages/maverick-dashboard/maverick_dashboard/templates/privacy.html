@@ -438,7 +438,7 @@
               {{ 'Do not sign as drafted' if r.recommendation == 'do_not_sign_without_changes' else 'Acceptable with changes' if r.recommendation == 'acceptable_with_changes' else 'Acceptable' }}</span></td>
             <td>{% if r.created_at %}{{ r.created_at | datetime('date') }}{% else %}—{% endif %}</td>
             <td>
-              <a class="btn" href="/api/v1/privacy/paper-reviews/{{ r.id }}/memo" target="_blank" rel="noopener">Read the memo</a>
+              <a class="btn" href="/api/v1/privacy/paper-reviews/{{ r.id }}/memo" target="_blank" rel="noopener">Read the memo<span class="sr-only"> (opens in a new tab)</span></a>
               {% if r.redline_bytes %}<a class="btn" href="/api/v1/privacy/paper-reviews/{{ r.id }}/redline">Download marked-up copy</a>{% endif %}
             </td>
           </tr>
@@ -731,7 +731,7 @@
               {% if r.response_pending %}
                 {% if r.days_left == 0 %}{{ 'Deadline passed today' if r.overdue else 'Due today' }}{% elif not r.overdue %}{{ r.days_left }} day{{ '' if r.days_left == 1 else 's' }} left{% else %}{{ r.days_left | abs }} day{{ '' if (r.days_left | abs) == 1 else 's' }} overdue{% endif %}
                 {% if r.extended_until %}<br><span class="muted" style="font-size:var(--text-xs);">Extended</span>{% endif %}
-                {% if r.acknowledge_overdue %}<br><span class="badge warn">Receipt not confirmed in time</span>{% endif %}
+                {% if r.acknowledge_overdue %}<br class="pw-dsar-ack-late"><span class="badge warn pw-dsar-ack-late">Receipt not confirmed in time</span>{% endif %}
               {% else %}—{% endif %}</td>
             <td>
               {% if r.status == 'open' %}
@@ -1750,7 +1750,7 @@
                 ' change(s) need manual review before they can be applied ' +
                 'safely — the memo explains each one.</p>' : '') +
             '<p><a class="btn" href="/api/v1/privacy/paper-reviews/' + rec.id +
-            '/memo" target="_blank">Read the memo</a> ' +
+            '/memo" target="_blank" rel="noopener">Read the memo<span class="sr-only"> (opens in a new tab)</span></a> ' +
             '<a class="btn" href="/api/v1/privacy/paper-reviews/' +
             rec.id + '/redline">Download the tracked-changes document</a></p>' +
             '</div>';
@@ -2179,6 +2179,8 @@
            await mvFetchJSON('/api/v1/privacy/dsar/' + encodeURIComponent(item.id) + '/acknowledge',
              {method: 'POST'}, 'confirm receipt');
            item.row.dataset.acknowledged = 'yes';
+           // Receipt is confirmed now: its late warning no longer applies.
+           item.row.querySelectorAll('.pw-dsar-ack-late').forEach(function (node) { node.remove(); });
            return {note: 'receipt confirmed'};
          }}
       ]

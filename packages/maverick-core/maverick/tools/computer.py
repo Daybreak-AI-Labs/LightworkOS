@@ -102,12 +102,12 @@ _COMPUTER_USE_INPUT_SCHEMA: dict[str, Any] = {
 
 def _ensure_pyautogui():
     try:
-        import pyautogui  # noqa
+        import pyautogui
     except ImportError as e:
         raise ImportError(
             "pyautogui not installed. Run: python -m pip install -e './packages/maverick-core[computer-use]'"
         ) from e
-    return __import__("pyautogui")
+    return pyautogui
 
 
 def _driver_before_consent():

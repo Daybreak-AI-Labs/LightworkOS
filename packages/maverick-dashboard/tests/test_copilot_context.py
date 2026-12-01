@@ -46,6 +46,7 @@ CANONICAL_CONTEXTS = {
     "/agents": "Agent Factory",
     "/workforce": "Workforce",
     "/fleets": "Agent teams",
+    "/legal": "Legal",
     "/approvals": "Approvals",
     "/facts": "Facts",
     "/content-access": "Content access",
@@ -160,7 +161,7 @@ def test_every_everyday_navigation_page_has_authored_help() -> None:
 @pytest.mark.parametrize(("path", "template", "control"), [
     ("/today", "_today_cards.html", "In-flight work"),  # the page includes it
     ("/action-center", "_action_center_body.html", "Refresh list"),  # the page includes it
-    ("/goals", "goals.html", "Result"),
+    ("/goals", "goals.html", "Details"),
     ("/deliverables", "deliverables.html", "Finished work"),
     ("/automations", "automations.html", "Create schedule"),
     ("/overview", "index.html", "Recent tasks"),
@@ -169,7 +170,7 @@ def test_every_everyday_navigation_page_has_authored_help() -> None:
     ("/shoring", "shoring.html", "Book of Work"),
     ("/knowledge-access", "_knowledge_sources.html", "Saved Knowledge sources"),  # the page includes it
     ("/learning", "learning.html", "Learning systems"),
-    ("/connections", "connections.html", "Saved connections"),
+    ("/connections", "connections.html", "Add connection"),
     ("/settings", "settings.html", "Models"),
     ("/users", "users.html", "Workspace members"),
     ("/fleets", "fleets.html", "Start task"),

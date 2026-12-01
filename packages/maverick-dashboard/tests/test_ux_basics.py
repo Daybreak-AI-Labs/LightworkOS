@@ -63,7 +63,7 @@ def test_shell_has_quick_links_docs_link_and_halt_banner():
     # One aria-current landmark for the active page, not two.
     assert body.count('aria-current="page"') == 1
     assert 'href="https://daybreak-ai-labs.github.io/LightworkOS/starter-goals/"' in body
-    assert "Learn more about tasks in the documentation" in body
+    assert "Documentation" in body and 'id="shell-more"' in body
     assert 'id="halt-banner"' in body and "Work is stopped." in body
     assert "Work is not stopped" not in body
 
@@ -247,8 +247,8 @@ def test_goal_id_resolves_and_every_task_page_shares_the_tabs():
     assert "This task has one step, so there is no map of smaller steps" in plan
     assert 'id="plan-tree-list"' in plan and "<noscript>" not in plan
     listing = client.get("/goals").text
-    # The row link names its task for screen readers after the visible word.
-    assert f'<a href="/chat/goal/{g.id}">Result<span class="sr-only">: Summarize vendor contracts</span></a>' in listing
+    # The primary row link is the visible task title.
+    assert f'<a href="/chat/goal/{g.id}"><bdi>Summarize vendor contracts</bdi></a>' in listing
 
 
 # ---- owner creation --------------------------------------------------------
@@ -366,7 +366,7 @@ def test_chat_shell_matches_the_product_shell():
     import re
     body = _client().get("/chat").text
     side = re.search(r'<aside class="cs-side".*?</aside>', body, re.DOTALL).group(0)
-    top = re.search(r'<header class="cs-topbar">.*?</header>', body, re.DOTALL).group(0)
+    top = re.search(r'<header class="cs-topbar shell-header">.*?</header>', body, re.DOTALL).group(0)
     assert "New chat" not in body and "New task" in side
     assert '<span class="brand__name">Lightwork</span>' in side
     assert 'id="halt-pill"' in top and 'id="halt-pill"' not in side
@@ -381,14 +381,13 @@ def test_chat_shell_phone_layout_keeps_one_top_row_and_the_greeting():
     # looked like a "Run this task" button.
     import re
     body = _client().get("/chat").text
-    side = re.search(r'<aside class="cs-side".*?</aside>', body, re.DOTALL).group(0)
-    # Secondary actions move into the menu drawer on narrow screens, by name.
-    more = re.search(r'<nav class="cs-side__more"[^>]*>.*?</nav>', side, re.DOTALL).group(0)
-    for name in (">Docs<", ">Your account<"):
-        assert name in more, name
-    assert ".cs-topbar .topbar-utilities > :not(.help-menu):not(#prefs-menu) { display: none; }" in body
-    assert 'class="iconbtn cs-topbar__settings"' in body
-    # The greeting flows above the composer on a phone instead of being squeezed out.
-    assert ".cs-empty-state { min-height: 0; justify-content: flex-start;" in body
-    # The mode picker has a visible label, so it reads as a choice.
+    header = re.search(r'<header class="cs-topbar shell-header">.*?</header>', body, re.DOTALL).group(0)
+    assert 'id="shell-more"' in header
+    for name in (">Documentation<", ">Your account<"):
+        assert name in header, name
+    assert 'id="mv-copilot-fab"' in header
+    # The responsive composer uses the one versioned shell stylesheet.
+    assert "/static/lightwork.css?v=" in body
+    assert 'class="chat-send-label"' in body and 'aria-label="Start task"' in body
+    # The mode picker has a programmatic label.
     assert '<label for="authoring-kind" class="composer__mode-label">' in body

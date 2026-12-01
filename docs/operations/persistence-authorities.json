@@ -175,16 +175,16 @@
     }
   },
   "counts": {
-    "governed": 141,
+    "governed": 142,
     "artifact": 51,
     "a2a": 4,
-    "preferences": 7,
+    "preferences": 8,
     "learning": 61,
     "sqlite_domain": 81,
-    "configuration": 71,
-    "read_projection": 26,
+    "configuration": 72,
+    "read_projection": 27,
     "audit": 24,
-    "transient": 26,
+    "transient": 28,
     "business_records": 21,
     "execution": 46,
     "recovery": 12,
@@ -30237,6 +30237,35 @@
       ]
     },
     {
+      "path": "packages/maverick-core/maverick/memory_ownership.py",
+      "contract": "read_projection",
+      "owner": "delegated; inspect source callsites below",
+      "purpose": "Resolve content ownership, and whether the installation has only one person who can sign in, so learning can use that owner's tasks; reads people records read-only.",
+      "referenced_store_owners": [
+        "maverick.cli._local_owner",
+        "packages/maverick-dashboard/maverick_dashboard/workspace_tenants.py"
+      ],
+      "review": "module purpose and persistence seam read; reads the owner record and the dashboard people files under the Lightwork home folder (size-capped, unreadable means not alone), no writes",
+      "governed_namespaces": [],
+      "literal_path_hints": [
+        "dashboard-invites.json",
+        "dashboard-passphrases.json",
+        "dashboard-users.json",
+        "dashboard-tenant-roles.json",
+        "dashboard-workspace-tenants.json",
+        "scim_users.json"
+      ],
+      "observed_mechanism_markers": {},
+      "source_sites": [
+        {
+          "line": 124,
+          "function": "sole_person",
+          "kind": "maverick_home",
+          "expression": "maverick_home()"
+        }
+      ]
+    },
+    {
       "path": "packages/maverick-core/maverick/learning_store_migration.py",
       "contract": "learning",
       "owner": "packages/maverick-core/maverick/self_harness.py",
@@ -30313,6 +30342,136 @@
           "function": "start_over_limits",
           "kind": "cross_process_lock",
           "expression": "cross_process_lock(path)"
+        }
+      ]
+    },
+    {
+      "path": "packages/maverick-dashboard/maverick_dashboard/account_profiles.py",
+      "contract": "preferences",
+      "owner": "packages/maverick-dashboard/maverick_dashboard/account_profiles.py",
+      "purpose": "Per-person name and verified email reported at company sign-in, keyed by sign-in, used only to name people where they are already shown; exported and erased through My data and erased with a deleted company directory account.",
+      "referenced_store_owners": [],
+      "review": "module purpose and persistence seam read; contract-family classification (not every operation tested)",
+      "governed_namespaces": [],
+      "literal_path_hints": [
+        "account-profiles.json"
+      ],
+      "observed_mechanism_markers": {
+        "cross_process_lock": 1,
+        "atomic_replace": 1
+      },
+      "source_sites": [
+        {
+          "line": 41,
+          "function": "_path",
+          "kind": "maverick_home",
+          "expression": "maverick_home()"
+        },
+        {
+          "line": 61,
+          "function": "_locked",
+          "kind": "maverick_home",
+          "expression": "maverick_home()"
+        },
+        {
+          "line": 62,
+          "function": "_locked",
+          "kind": "cross_process_lock",
+          "expression": "cross_process_lock(_path())"
+        },
+        {
+          "line": 93,
+          "function": "_write",
+          "kind": "atomic_write_bytes",
+          "expression": "atomic_write_bytes(_path(), payload, mode=0o600)"
+        }
+      ]
+    },
+    {
+      "path": "packages/maverick-core/maverick/cli/_local_owner.py",
+      "contract": "configuration",
+      "owner": "packages/maverick-dashboard/maverick_dashboard/local_owner.py",
+      "purpose": "Read-only: names the installation's local owner as the owner of tasks started from the command line. It writes nothing; the record belongs to local_owner.",
+      "referenced_store_owners": [
+        "maverick_dashboard.local_owner"
+      ],
+      "review": "module purpose and persistence seam read; read-only use of the local owner record",
+      "governed_namespaces": [],
+      "literal_path_hints": [
+        "dashboard-owner.json"
+      ],
+      "observed_mechanism_markers": {},
+      "source_sites": [
+        {
+          "line": 23,
+          "function": "goal_owner",
+          "kind": "maverick_home",
+          "expression": "maverick_home()"
+        }
+      ]
+    },
+    {
+      "path": "packages/maverick-core/maverick/tools/csv_query.py",
+      "contract": "transient",
+      "owner": "packages/maverick-core/maverick/tools/csv_query.py",
+      "purpose": "One read-only SELECT over CSV text in a private in-memory SQLite database that is discarded after the call; nothing is written to disk.",
+      "referenced_store_owners": [],
+      "review": "module purpose and persistence seam read; in-memory only",
+      "governed_namespaces": [],
+      "literal_path_hints": [],
+      "observed_mechanism_markers": {},
+      "source_sites": [
+        {
+          "line": 470,
+          "function": "query_tables",
+          "kind": "connect",
+          "expression": "sqlite3.connect(':memory:')"
+        }
+      ]
+    },
+    {
+      "path": "packages/maverick-core/maverick/tools/compute.py",
+      "contract": "transient",
+      "owner": "packages/maverick-core/maverick/tools/compute.py",
+      "purpose": "Date functions in a compute expression are worked out in a private in-memory SQLite database that is discarded after the call; nothing is written to disk.",
+      "referenced_store_owners": [],
+      "review": "module purpose and persistence seam read; in-memory only",
+      "governed_namespaces": [],
+      "literal_path_hints": [],
+      "observed_mechanism_markers": {},
+      "source_sites": [
+        {
+          "line": 480,
+          "function": "_date_results",
+          "kind": "connect",
+          "expression": "sqlite3.connect(':memory:')"
+        }
+      ]
+    },
+    {
+      "path": "packages/maverick-core/maverick/legal_workspace.py",
+      "contract": "governed",
+      "owner": "packages/maverick-core/maverick/legal_workspace.py",
+      "purpose": "Matter-scoped legal membership, source evidence, decisions, outside counsel work and reviewed digital-worker attempts.",
+      "referenced_store_owners": [
+        ".governed_records"
+      ],
+      "review": "Atomic matter aggregate; restored grants, approvals and replay receipts are retained and block startup pending current-authority reconciliation. No automatic retry or authority rebind.",
+      "governed_namespaces": [
+        {
+          "namespace": "legal-workspace",
+          "line": 23,
+          "recovery_policy": "legal_matter_authority"
+        }
+      ],
+      "literal_path_hints": [],
+      "observed_mechanism_markers": {},
+      "source_sites": [
+        {
+          "line": 23,
+          "function": "module",
+          "kind": "GovernedRecordStore",
+          "expression": "GovernedRecordStore('legal-workspace', 'LGL', 'legal_matter', archive_when_full=False)"
         }
       ]
     }

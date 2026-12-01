@@ -96,3 +96,64 @@ def test_page_is_registered_in_the_nav_registry() -> None:
     entry = next(p for p in ui_visibility.PAGES if p["path"] == page.PAGE_PATH)
     assert entry["group"] == "Govern" and entry["floor"] == "view"
     assert entry.get("in_nav", True) is True
+
+
+def test_page_renders_in_the_worker_pool_not_on_the_event_loop() -> None:
+    """The page checks its settings and permissions and renders the shell, all
+    file reads; FastAPI runs a plain ``def`` handler in its worker pool."""
+    import inspect
+
+    router = page.create_regulatory_obligations_page_router(_templates())
+    endpoints = [route.endpoint for route in router.routes if getattr(route, "path", None) == page.PAGE_PATH]
+    assert endpoints
+    assert not any(inspect.iscoroutinefunction(endpoint) for endpoint in endpoints)
+
+
+def test_a_refused_update_feed_is_released_so_the_page_settles() -> None:
+    """With the regulatory feed off, its notices list answers 403. The page
+    read only the status and left the body unread, so the request never
+    finished and the page never reached network idle."""
+    import json
+    import re
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is unavailable")
+    source = (
+        Path(__file__).resolve().parents[1] / "maverick_dashboard" / "static"
+        / "lightwork-regulatory-obligations.js"
+    ).read_text(encoding="utf-8")
+    match = re.search(r"\n  async function readJson\(response\) \{\n.*?\n  \}\n", source, re.DOTALL)
+    assert match
+    harness = match.group(0) + """
+var maxResponseBytes = 1024;
+var released = false;
+var body = new ReadableStream({
+  start(controller) { controller.enqueue(new TextEncoder().encode('{"detail":"off"}')); },
+  cancel() { released = true; },
+});
+readJson(new Response(body, { status: 403 })).then(
+  function () { console.log(JSON.stringify({ thrown: false, released: released })); },
+  function (failure) { console.log(JSON.stringify({ thrown: true, status: failure.status, released: released })); });
+"""
+    completed = subprocess.run(  # noqa: S603 - exact local interpreter
+        [node, "-e", harness], capture_output=True, check=False, text=True, timeout=30,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout) == {"thrown": True, "status": 403, "released": True}
+
+
+def test_regulatory_updates_are_not_asked_for_while_the_feed_is_off(monkeypatch) -> None:
+    # Live: every visit logged a refused regulatory-feed request (403) in the
+    # browser console. The page says whether the feed is on, so its script
+    # shows the turned-off line without asking.
+    from maverick import ai_regulatory_feed
+
+    monkeypatch.setattr(ai_regulatory_feed, "enabled", lambda: False)
+    body = _app(monkeypatch, {"view"}).get(page.PAGE_PATH).text
+    assert 'data-feed-enabled="false"' in body.split('id="rob-root"')[1].split(">")[0]
+    monkeypatch.setattr(ai_regulatory_feed, "enabled", lambda: True)
+    body = _app(monkeypatch, {"view"}).get(page.PAGE_PATH).text
+    assert 'data-feed-enabled="true"' in body.split('id="rob-root"')[1].split(">")[0]

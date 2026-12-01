@@ -44,6 +44,8 @@ from __future__ import annotations
 import contextvars
 import json
 import logging
+import math
+import re
 import threading
 import time
 import weakref
@@ -59,8 +61,8 @@ AREAS: dict[str, str] = {
     "security": "Security",
     "workspace_boundaries": "Workspace boundaries",
     "data_erasure_retention": "Data erasure and retention",
-    "spending": "Spending and budgets",
-    "user_facing": "What people see, including the Copilot",
+    "spending": "Spending money or changing spending limits",
+    "user_facing": "What people see in Lightwork, including the Copilot",
     "governance": "Lightwork's own governance controls",
     "legal": "Legal and contract terms",
     "external_messages": "Messages sent outside the organisation",
@@ -310,6 +312,43 @@ def areas() -> list[str]:
     return _known(section.get("decision_areas"), DEFAULT_AREAS, "decision_areas")
 
 
+def ask_outside_areas() -> bool:
+    """``[approval] ask_outside_areas``: whether a choice outside :func:`areas`
+    still stops the run for a person. Off by default: such a choice is the
+    agent's to make (it asked people to pick an invoice style, an extra file,
+    a conversion tool). Unreadable settings keep asking."""
+    from ._envparse import coerce_bool
+
+    section, broken = _section()
+    return True if broken else coerce_bool(section.get("ask_outside_areas"), False)
+
+
+def needs_person(area: str) -> bool:
+    """Whether a decision in ``area`` waits for a person."""
+    return area in areas() or ask_outside_areas()
+
+
+def may_wait(args: Any) -> bool:
+    """Whether a ``request_decision`` call with ``args`` could file a decision
+    and pause the run. Only a well-formed area outside the chosen ones is known
+    not to; anything else is treated as waiting."""
+    area = args.get("area") if isinstance(args, dict) else None
+    return not (isinstance(area, str) and (area in AREAS or area == OTHER_AREA)) or needs_person(area)
+
+
+#: The start of the tool's result when a decision was filed and the run waits.
+FILED = "WAITING for decision #"
+
+
+def yours_to_decide(values: dict[str, Any]) -> str:
+    """The tool's reply for a choice this workspace leaves to the agent."""
+    option = values["options"][values["recommended"] - 1]
+    return ("This choice is not one this workspace asks a person about, so it is yours to make: "
+            f"go with your recommended option, \"{option['label']}\" ({option['effect']}), unless the "
+            "request says otherwise, carry on, and say in your answer what you chose. Nothing was "
+            "sent to a person and the run does not wait.")
+
+
 def admin_areas() -> list[str]:
     """Areas whose decisions need a workspace administrator. With unreadable
     settings every area does."""
@@ -340,7 +379,14 @@ def rules_text(chosen: list[str] | None = None) -> str:
         "Give two to five options, say what each one does, and say which you "
         "recommend and why. Lightwork cannot spot every such choice for you, so "
         "ask whenever a choice touches one of these areas. Never act on an "
-        "option before a person has chosen it."
+        "option before a person has chosen it. These areas are about actions and "
+        "settings (spending money, changing a limit, deleting data, sending something "
+        "out), not the content of the work you deliver: the assumptions, figures and "
+        "scenarios in a budget, plan, forecast or draft are yours to choose and state. "
+        "Choices about the format, length, "
+        "structure or wording of the work you deliver, about which tool or "
+        "method to use and about whether to use files already in the workspace, "
+        "are yours: make a sensible one and say what you chose."
     )
 
 
@@ -357,6 +403,9 @@ def _text(value: object, name: str, limit: int) -> str:
     return text
 
 
+_RECOMMENDED_MARK = re.compile(r"\s*[\(\[]\s*recommended\s*[\)\]]\s*$", re.IGNORECASE)
+
+
 def validate(args: dict) -> dict[str, Any]:
     """Check a ``request_decision`` call; raise ``ValueError`` with a fix."""
     question = _text(args.get("question"), "question", MAX_QUESTION)
@@ -367,7 +416,10 @@ def validate(args: dict) -> dict[str, Any]:
     for item in raw_options:
         if not isinstance(item, dict):
             raise ValueError("each option needs a label and what happens if it is chosen")
-        options.append({"label": _text(item.get("label"), "option label", MAX_LABEL),
+        label = _RECOMMENDED_MARK.sub("", _text(item.get("label"), "option label", MAX_LABEL)).strip()
+        # The card marks the recommended option itself; a label that only
+        # said "(recommended)" is still empty after that.
+        options.append({"label": _text(label, "option label", MAX_LABEL),
                         "effect": _text(item.get("effect"), "option effect", MAX_EFFECT)})
     if len({o["label"].lower() for o in options}) != len(options):
         raise ValueError("each option needs a different label")
@@ -449,13 +501,19 @@ def for_goal(world, goal_id: int) -> list[Decision]:
     return _select(world, "d.goal_id = ?", (int(goal_id),))
 
 
-def list_open(world, *, limit: int = 200, requested_by: str | None = None) -> list[Decision]:
+def list_open(world, *, limit: int = 200, requested_by: str | None = None,
+              goal_id: int | None = None) -> list[Decision]:
     """Open decisions, oldest first; only ``requested_by``'s runs when given.
     The filter runs in the query, before the limit."""
-    if requested_by is None:
-        return _select(world, "d.status = 'open'", limit=limit)
-    return _select(world, "d.status = 'open' AND d.requested_by = ?", (str(requested_by),),
-                   limit=limit)
+    conditions = ["d.status = 'open'"]
+    params: list[str | int] = []
+    if requested_by is not None:
+        conditions.append("d.requested_by = ?")
+        params.append(str(requested_by))
+    if goal_id is not None:
+        conditions.append("d.goal_id = ?")
+        params.append(goal_id)
+    return _select(world, " AND ".join(conditions), tuple(params), limit=limit)
 
 
 def _goal_scope(store, world, alias: str = "g") -> tuple[str, tuple]:
@@ -764,6 +822,53 @@ def restart_repeats_note() -> str:
 
 
 ENDED = ("cancelled", "done", "completed", "failed", "error")
+
+
+_OPTION_REPLY = re.compile(r"(?:option|choice|number|no\.?|#)?\s*(\d{1,2})\s*[.)]?", re.IGNORECASE)
+
+
+def option_from_reply(decision: Decision, text: str) -> int | None:
+    """The option a chat reply picks when it is nothing but an option's number
+    ("2", "option 2", "#2") or its label, or ``None``."""
+    reply = " ".join(str(text or "").split()).strip(" .!")
+    match = _OPTION_REPLY.fullmatch(reply)
+    if match:
+        number = int(match.group(1))
+        return number if decision.option(number) is not None else None
+    labels = [" ".join(o["label"].split()).casefold() for o in decision.options]
+    return labels.index(reply.casefold()) + 1 if reply.casefold() in labels else None
+
+
+def reply_context(decision: Decision) -> str:
+    """What the next message needs to know when it replies to a waiting
+    question instead of choosing an option: the question and its options."""
+    options = "; ".join(f"{n}. {o['label']}: {o['effect']}" for n, o in enumerate(decision.options, 1))
+    return (f"This message replies to the question you asked before it: {decision.question} "
+            f"The options were: {options}.")
+
+
+def close_for_next_message(world, goal_id: int, *, actor: str, now: float | None = None) -> list[int]:
+    """Close a waiting task's open decisions because the person sent the next
+    message in the conversation instead of choosing an option: that message
+    continues the work, so nothing should keep waiting on the old question."""
+    from .audit import audit_event
+
+    now = time.time() if now is None else float(now)
+    closed: list[int] = []
+    store = _store(world)
+    for decision in open_for_goal(world, goal_id):
+        with store.transaction(f"decision-request:{decision.goal_id}") as connection:
+            changed = store.execute(
+                connection,
+                "UPDATE decision_requests SET status = 'closed', decided_by = ?, decided_at = ? "
+                "WHERE id = ? AND status = 'open'",
+                (str(actor), now, decision.id))
+            if changed.rowcount != 1:
+                continue
+            audit_event("decision_closed", agent=str(actor), goal_id=decision.goal_id,
+                        decision_id=decision.id, area=decision.area, reason="next_message")
+        closed.append(decision.id)
+    return closed
 
 
 def close_ended(world, *, now: float | None = None, goal_id: int | None = None) -> list[int]:
@@ -1415,12 +1520,35 @@ def recover_everywhere(world) -> int:
     return total
 
 
+def _own_task_limits(world, goal_id: int) -> dict[str, float]:
+    """The spending and time limits the person set when starting this task
+    (bound into its submission), so a resumed run keeps them. Each only
+    narrows the workspace limit, as on the first run."""
+    try:
+        from .attachment_submissions import SubmissionStore
+
+        row = SubmissionStore(world).for_goal(goal_id)
+    except Exception:  # noqa: BLE001 -- no submission record: workspace limits apply
+        return {}
+    limits = ((row or {}).get("detail") or {}).get("task_limits")
+    if not isinstance(limits, dict):
+        return {}
+    own: dict[str, float] = {}
+    for name in ("max_dollars", "max_wall_seconds"):
+        value = limits.get(name)
+        if (isinstance(value, (int, float)) and not isinstance(value, bool)
+                and math.isfinite(value) and value > 0):
+            own[name] = float(value)
+    return own
+
+
 def dispatch_resume(world, goal_id: int) -> bool:
     """Start a goal the answer moved back to ``pending``, on a background
     thread, under the goal's own execution identity."""
     kwargs = resume_kwargs(world.get_goal(int(goal_id)))
     if kwargs is None:
         return False
+    kwargs.update(_own_task_limits(world, int(goal_id)))
     from .runner import run_goal_in_background
 
     context = contextvars.copy_context()

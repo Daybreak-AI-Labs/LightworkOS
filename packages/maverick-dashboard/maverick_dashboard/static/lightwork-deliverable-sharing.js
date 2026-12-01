@@ -40,7 +40,7 @@
   async function refresh() {
     var body = await request(''); list.replaceChildren();
     body.links.forEach(function (link) {
-      var row = text('li', link.label + ' — ' + (link.scope === 'conversation' ? 'full conversation' : 'saved answer') + ' — ' + link.state + (link.expires_at ? '; expires ' + (window.mvTimeAbsolute ? window.mvTimeAbsolute(link.expires_at) : new Date(link.expires_at * 1000).toLocaleString()) : '; legacy link without expiry') + ' ');
+      var row = text('li', link.label + ' — ' + (link.scope === 'conversation' ? 'full conversation' : 'saved answer and artifact previews') + ' — ' + link.state + (link.expires_at ? '; expires ' + (window.mvTimeAbsolute ? window.mvTimeAbsolute(link.expires_at) : new Date(link.expires_at * 1000).toLocaleString()) : '; legacy link without expiry') + ' ');
       if (!link.revoked) {
         var revoke = text('button', 'Revoke'); revoke.type = 'button'; revoke.className = 'btn btn--ghost share-revoke'; revoke.dataset.id = link.id;
         row.append(revoke);
@@ -63,6 +63,8 @@
         });
       } else {
         review.append(text('pre', preview.source.result));
+        if (preview.source.artifacts.length) review.append(text('h4', 'Artifact previews'));
+        review.append(text('p', 'Native task files and attachments stay in the workspace.'));
         preview.source.artifacts.forEach(function (artifact) {
           var details = document.createElement('details'); details.append(text('summary', artifact.title + ' — version ' + artifact.version), text('pre', artifact.content || '')); review.append(details);
         });

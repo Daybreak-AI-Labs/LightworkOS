@@ -1081,3 +1081,99 @@ def test_live_failure_answer_explains_a_withheld_evidence_task(client, monkeypat
     assert "held back the answer" in result["reply"]
     assert "Workspaces page" in result["reply"]
     assert "Something went wrong" not in result["reply"]
+
+
+def test_live_task_cost_answers_for_the_task_asked_about(client, monkeypatch):
+    """Live: 'How much did task 34 cost, and why?' was answered with the
+    workspace's work-value total (USD 3.43) instead of the task's $0.43."""
+    from maverick_dashboard import api, intent_value_copilot
+    from maverick_dashboard import app as dashboard_app
+    from maverick_dashboard import copilot_live_state as live
+
+    goal = SimpleNamespace(id=34, owner="alice", title="Write a welcome note", status="done",
+                           result="Welcome!", updated_at=9, domain="")
+    private = SimpleNamespace(id=35, owner="bob", title="Private plan", status="done",
+                              result="", updated_at=9, domain="")
+    runs = {34: [SimpleNamespace(cost_dollars=0.30, input_tokens=20000, output_tokens=1000, outcome="success"),
+                 SimpleNamespace(cost_dollars=0.1337, input_tokens=3660, output_tokens=480, outcome="success")],
+            35: [SimpleNamespace(cost_dollars=3.0, input_tokens=1, output_tokens=1, outcome="success")]}
+
+    class World:
+        def get_goal(self, identifier):
+            return {34: goal, 35: private}.get(identifier)
+
+        def list_episodes(self, *, limit, goal_id):
+            return runs[goal_id]
+
+    monkeypatch.setattr(dashboard_app, "_world", lambda: World())
+    monkeypatch.setattr(live.auth, "require_permission", lambda _request, _permission: None)
+    monkeypatch.setattr(live.auth, "assert_goal_access", lambda _request, row: None if row.owner == "alice"
+                        else (_ for _ in ()).throw(HTTPException(404, "no such goal")))
+    monkeypatch.setattr(intent_value_copilot, "read_report",
+                        lambda *a, **k: pytest.fail("a task's cost was answered with the work-value report"))
+    monkeypatch.setattr(api, "_copilot_model_route_status", lambda: pytest.fail("live records went to the provider route"))
+    for message, page in (("How much did task 34 cost, and why?", "/chat"),
+                          ("What did this task cost?", "/chat/goal/34"),
+                          ("how much did task #34 cost", "/spend"),
+                          ("What did this task cost in dollars?", "/chat/goal/34"),
+                          ("How much did task #34 cost in total?", "/spend")):
+        answer = client.post("/api/v1/copilot", json={"message": message, "page": page}).json()
+        assert answer["mode"] == "live", message
+        assert "$0.43" in answer["reply"] and "3.43" not in answer["reply"], answer["reply"]
+        assert "Write a welcome note" in answer["reply"] and "2 recorded" in answer["reply"]
+        assert answer["action_link"]["href"] == "/chat/goal/34"
+    denied = client.post("/api/v1/copilot", json={"message": "How much did task 35 cost?", "page": "/chat"}).json()
+    assert "can't access that task" in denied["reply"] and "3.00" not in denied["reply"]
+    assert live.intent("How much did my business work cost us last month?") is None
+
+
+def test_the_guide_is_told_which_settings_match_and_links_the_one_it_names(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Live: asked how to make every command ask for approval again, the guide
+    # pointed to "the Features section"; the switch is in Protected work area.
+    from maverick import llm
+    from maverick_dashboard import api, copilot_settings
+
+    captured: dict[str, object] = {}
+    found = [{"title": "Run commands in a closed container without asking", "group": "Protected work area",
+              "href": ("/settings/all?group=protected-work-area&id=sandbox.contained_commands_without_approval"
+                       "#sa-sandbox-contained_commands_without_approval-label")},
+             {"title": "Never give commands internet", "group": "Protected work area", "href": "/settings/all?x"}]
+
+    class FakeLlm:
+        def __init__(self, _model: str) -> None:
+            pass
+
+        def complete(self, **kwargs):
+            captured.update(kwargs)
+            return SimpleNamespace(text=("Turn off Settings > Protected work area > Run commands in a closed "
+                                         "container without asking."))
+
+    monkeypatch.setattr(copilot_settings, "hints", lambda _request, _question: found)
+    monkeypatch.setattr(api, "_any_provider_key_set", lambda: True)
+    monkeypatch.setattr(api, "require_provider_or_400", lambda **_kwargs: None)
+    monkeypatch.setattr(llm, "LLM", FakeLlm)
+    monkeypatch.setattr(llm, "model_for_role", lambda _role: llm.MODEL_SONNET)
+    response = client.post("/api/v1/copilot", json={
+        "message": "How do I make every command ask for approval again?", "page": "/settings", "history": []})
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["mode"] == "model"
+    assert "Run commands in a closed container without asking (Settings > Protected work area)" in captured["system"]
+    # In the shape the panel opens: the group page, focused on the setting's row.
+    assert payload["action_link"] == {"href": "/settings/all?group=protected-work-area",
+                                      "focus": "sa-sandbox-contained_commands_without_approval-label",
+                                      "label": "Open the setting: Run commands in a closed container without asking"}
+
+
+def test_settings_hints_carry_names_and_places_only():
+    from maverick_dashboard import copilot_settings
+
+    line = copilot_settings.context_line([{"title": "Folder for agent files", "group": "Protected work area",
+                                           "href": "/settings/all?id=sandbox.workdir"}])
+    assert "Folder for agent files (Settings > Protected work area)" in line and "now" not in line
+    assert copilot_settings.context_line([]) == ""
+    assert copilot_settings.link([{"title": "Folder for agent files", "group": "G", "href": "/x"}],
+                                 "Open the Settings page.") is None

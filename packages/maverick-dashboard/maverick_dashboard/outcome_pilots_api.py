@@ -167,7 +167,7 @@ def _resolver(request, *, independent_review=False):
 
 
 @router.get("/outcome-pilots")
-async def page(request: Request):
+def page(request: Request):
     from .app import templates
 
     context = context_for(request)

@@ -158,7 +158,7 @@ FEATURE_HELP = {
     "project_reviews": "Share finished task results with the reviewers you choose.",
     "deliverable_bundles": "Share selected files and result versions with a named colleague for review and offline use.",
     "project_workspaces": "Plan outcomes, milestones and current source context with explicitly chosen colleagues.",
-    "task_handoffs": "Offer a named colleague an unstarted continuation with selected evidence and a spending ceiling; acceptance closes the original conversation to new execution.",
+    "task_handoffs": "Offer a named colleague an unstarted continuation with selected evidence and a spending ceiling; acceptance closes the original conversation to new execution. Requires Selected deliverable bundles to be on as well.",
     "outcome_measurement": "Compare how long work took before and after Lightwork, using your own numbers.",
     "commitment_viability": "See whether reported capacity and stock can cover two accepted orders, and what needs a decision before an option closes.",
     "work_restructuring": "Check exact shared preparation across permitted original local cases, with separate complete results and deadlines.",
@@ -447,6 +447,29 @@ def pack_display_name(name: object, persona: object = "", description: object = 
     if summary and len(summary) <= 60 and "_" not in summary:
         return _title_case(summary)
     return _title_case(str(name or "").replace("_", " ").replace("-", " ").strip()) or "Agent"
+
+
+def specialist_names(domains: object) -> dict[str, str]:
+    """Readable names for installed specialist packs, keyed by pack name.
+
+    Packs that are not installed (or a catalog that cannot be read) are left
+    out, so callers fall back to their own humanized text.
+    """
+    wanted = {str(d) for d in (domains or []) if d}
+    if not wanted:
+        return {}
+    try:
+        from maverick.domain import available_domains
+
+        catalog = available_domains()
+    except Exception:
+        return {}
+    names: dict[str, str] = {}
+    for domain in wanted:
+        profile = catalog.get(domain)
+        if profile is not None:
+            names[domain] = pack_display_name(domain, getattr(profile, "persona", ""), getattr(profile, "description", ""))
+    return names
 
 
 _PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z0-9_\-]+)\s*\}\}")

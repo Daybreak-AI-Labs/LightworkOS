@@ -225,12 +225,13 @@ def write_ledger(
     report: HindsightReport, *, before_label: str, path: Path | str | None = None,
     now: float | None = None,
 ) -> bool:
-    """Append an aggregate summary and a separate audit event; never raises.
+    """Append an aggregate summary and a separate audit event.
 
     True means both writes reported success, not that signing was enabled or
     that coverage proves improved task outcomes. False can follow a committed
     local summary: these stores do not share a transaction, so inspect before
-    retrying. The local summary file itself is not a signed ledger.
+    retrying. An explicit audit refusal propagates for callers to report.
+    The local summary file itself is not a signed ledger.
     """
     try:
         from . import dreaming
@@ -266,8 +267,9 @@ def write_ledger(
     except Exception as e:  # pragma: no cover -- ledger never blocks
         log.debug("hindsight: ledger write skipped: %s", e)
         return False
+    from .audit import AuditRefused, EventKind, record
+
     try:
-        from .audit import EventKind, record
         written = record(
             EventKind.LEARNING_UPDATE, agent="hindsight",
             replay="hindsight", before=before_label,
@@ -275,6 +277,8 @@ def write_ledger(
             covered_now=report.covered_now,
             gained=len(report.gained), regressed=len(report.regressed),
         )
+    except AuditRefused:
+        raise
     except Exception:
         # The local summary is already committed; report incomplete evidence
         # without implying rollback or inviting an automatic duplicate append.

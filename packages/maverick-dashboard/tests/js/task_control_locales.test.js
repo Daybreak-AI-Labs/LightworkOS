@@ -51,6 +51,7 @@ for (const language of ['fr','de','ja','zh']) {
     const replies={'':{context,revision:'r'.repeat(64),ready:true,history:[]},
       '/review':{context,operation,token:'sealed',changes:[{label:'Question',after:'Decision'}]},'/apply':saved,['/requests/'+operation]:saved};
     p.w.fetch=async url=>new Response(JSON.stringify(replies[String(url).replace('/api/v1/viewpoints','')]),{headers:{'Content-Type':'application/json'}});
+    p.d.getElementById('viewpoints').open=true;
     p.w.eval(code('lightwork-viewpoints.js')); await settle();
     assert.equal(p.d.getElementById('vp-status').textContent,p.catalog['Review your question and spending before starting. Original answers are available below.'].text);
     p.d.getElementById('vp-question').value='Decision';

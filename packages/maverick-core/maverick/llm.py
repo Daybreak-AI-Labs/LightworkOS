@@ -1405,12 +1405,23 @@ class _ProviderAttemptTracker:
             raise ProviderAccountingUnavailable
 
 
-def _stream_kwargs(provider: str, on_delta) -> dict[str, Any]:
-    """Token streaming is an Anthropic-provider feature (see ``complete``);
-    every other provider gets the buffered call."""
-    if on_delta is not None and provider == "anthropic":
-        return {"on_delta": on_delta}
-    return {}
+def _stream_kwargs(provider: str, on_delta, client: Any = None, method_name: str = "complete_async") -> dict[str, Any]:
+    """Forward ``on_delta`` to any provider client whose completion method accepts it."""
+    if on_delta is None:
+        return {}
+    if client is None:
+        return {"on_delta": on_delta} if provider != "codex_cli" else {}
+    method = getattr(client, method_name, None)
+    if callable(method):
+        import inspect
+
+        try:
+            params = inspect.signature(method).parameters
+            if "on_delta" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                return {"on_delta": on_delta}
+        except (TypeError, ValueError):
+            pass
+    return {"on_delta": on_delta} if provider == "anthropic" else {}
 
 
 def _attempt_delta(on_delta):
@@ -1806,6 +1817,58 @@ def _estimate_call_cost(model_id, system, messages, tools, max_tokens,
     for t in tools or []:
         chars += len(str(t))
     return (chars / 4 / 1_000_000) * in_rate + (max_tokens / 1_000_000) * out_rate
+
+
+#: The smallest output allowance a call is fitted down to. Below it a step
+#: cannot say anything useful, so the reservation refuses it as before.
+MIN_FITTED_MAX_TOKENS = 1024
+
+
+def _fit_max_tokens_to_budget(budget, model_spec, system, messages, tools, max_tokens,
+                              thinking_budget, *, quote=None) -> tuple[int, int | None]:
+    """The largest ``max_tokens`` (at most the requested one) whose worst-case
+    cost fits the budget's remaining dollars, with the thinking setting to send.
+
+    Each call reserves input plus ``max_tokens`` of output before it runs, so on
+    an expensive model a small cap refused even a one-word reply. Asking the
+    provider for fewer output tokens keeps the worst case inside the cap (the
+    provider never returns more than ``max_tokens``); the reservation below still
+    holds and checks it. Thinking headroom (an explicit budget + 1,024, or the
+    adaptive floor) cannot shrink, so when only a plain answer fits, thinking is
+    turned off for this call (``THINKING_OFF``) rather than refusing it.
+    Unchanged when it already fits or without a dollar cap. When not even
+    ``MIN_FITTED_MAX_TOKENS`` fits without thinking, the smallest step is
+    returned so the reservation refuses it quoting what the cheapest next step
+    would cost, not the full-size one (a $0.01 limit was told a step cost $0.85)."""
+    if budget is None:
+        return max_tokens, thinking_budget
+    try:
+        room = budget.dollars_headroom()
+        if room is None:
+            return max_tokens, thinking_budget
+        if _estimate_call_cost(model_spec, system, messages, tools, max_tokens,
+                               thinking_budget=thinking_budget, quote=quote) <= room:
+            return max_tokens, thinking_budget
+        from .budget import _lookup_price
+        from .providers.anthropic_limits import THINKING_OFF
+
+        _, out_rate = quote.rates if quote is not None else _lookup_price(model_spec, estimate_only=True)
+        if out_rate <= 0:
+            return max_tokens, thinking_budget
+        for thinking in (thinking_budget, THINKING_OFF):
+            base = _estimate_call_cost(model_spec, system, messages, tools, 0,
+                                       thinking_budget=THINKING_OFF, quote=quote)
+            fitted = min(int(max_tokens), int((room - base) / out_rate * 1_000_000))
+            if fitted < MIN_FITTED_MAX_TOKENS:
+                return min(int(max_tokens), MIN_FITTED_MAX_TOKENS), THINKING_OFF
+            # A provider may raise a small max_tokens (thinking headroom): keep
+            # the fit only if its own estimate really fits.
+            if _estimate_call_cost(model_spec, system, messages, tools, fitted,
+                                   thinking_budget=thinking, quote=quote) <= room:
+                return fitted, thinking
+        return max_tokens, thinking_budget
+    except Exception:  # noqa: BLE001 -- sizing never blocks; the reservation decides
+        return max_tokens, thinking_budget
 
 
 def _check_recorded_budget(budget):
@@ -2385,6 +2448,9 @@ class LLM:
         # local providers. Rewrites the outbound copy only.
         from .privacy_egress import maybe_redact_egress
         system, messages = maybe_redact_egress(provider, system, messages)
+        max_tokens, thinking_budget = _fit_max_tokens_to_budget(
+            budget, _price_spec, system, messages, tools, max_tokens, thinking_budget,
+            quote=_admitted_quote)
         _record_provider_call(provider)
         # Project this call's cost into the deployment-wide $ ceiling so a single
         # large call (or concurrent calls seeing the same under-cap spend) can't
@@ -2400,8 +2466,7 @@ class LLM:
             system=system, messages=messages, tools=tools, budget=budget,
             max_tokens=max_tokens, thinking_budget=thinking_budget, model=model_id,
         )
-        if on_delta is not None and provider == "anthropic":
-            kwargs["on_delta"] = on_delta
+        kwargs.update(_stream_kwargs(provider, on_delta, client, "complete"))
         # Per-role effort is an Anthropic-only output_config knob; other
         # providers don't accept it, so only thread it to the anthropic provider.
         if effort and provider == "anthropic":
@@ -2589,6 +2654,9 @@ class LLM:
         # local providers. Rewrites the outbound copy only.
         from .privacy_egress import maybe_redact_egress
         system, messages = maybe_redact_egress(provider, system, messages)
+        max_tokens, thinking_budget = _fit_max_tokens_to_budget(
+            budget, _price_spec, system, messages, tools, max_tokens, thinking_budget,
+            quote=_admitted_quote)
         _record_provider_call(provider)
         # Project this call's cost into the deployment-wide $ ceiling so a single
         # large call (or concurrent calls seeing the same under-cap spend) can't
@@ -2657,7 +2725,7 @@ class LLM:
                     if model_effort:
                         _ekw["effort"] = model_effort
                 _add_tool_choice(_ekw, tool_choice, client, "complete_async", tools)
-                _ekw.update(_stream_kwargs(provider, on_delta))
+                _ekw.update(_stream_kwargs(provider, on_delta, client, "complete_async"))
 
                 async def _call():
                     # Each physical hedge has independent capacity and a receipt.
@@ -2799,7 +2867,7 @@ class LLM:
         provider, model_id = _parse_spec(
             require_model_allowed(model or self.model)
         )
-        if provider != "anthropic":
+        if provider not in ("anthropic", "bedrock", "vertex"):
             return False
         try:
             from .enterprise import assert_provider_allowed
