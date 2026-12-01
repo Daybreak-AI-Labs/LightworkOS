@@ -37,6 +37,7 @@
 {% endblock %}
 {% block content %}
 {% from "_hero.html" import hero %}
+{% from "_back_link.html" import back_link with context %}
 {% if personal_alerts_unavailable %}
 {% set alerts_actions %}<a class="btn btn--primary" href="/settings/all">Open All settings</a>{% endset %}
 {{ hero('Your account', 'Your notifications',
@@ -46,7 +47,7 @@
   <p role="status">{{ personal_alerts_unavailable }}</p>
 </section>
 {% else %}
-{% set inbox_actions %}<a class="btn btn--ghost" href="/chat">Back to Chat</a>{% endset %}
+{% set inbox_actions %}{{ back_link('/chat', 'Chat', 'btn btn--ghost') }}{% endset %}
 {{ hero('', 'Your notifications', actions=inbox_actions, compact=true) }}
 <section class="notification-inbox" aria-label="Notification inbox">
   <div class="notification-inbox__toolbar">

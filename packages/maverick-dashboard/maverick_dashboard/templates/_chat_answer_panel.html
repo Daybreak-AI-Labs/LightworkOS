@@ -67,7 +67,7 @@
                 {{ f.size_text }}
               </span>
             </div>
-            <a class="btn {{ 'btn--primary' if final_file else 'btn--ghost' }}" href="{{ f.href }}" download aria-label="{{ ut('Download {file}', file=f.name) }}" data-result-download="{{ f.name }}">{{ ui('Download') }}</a>
+            <a class="btn {{ 'btn--primary' if final_file else 'btn--ghost' }}" href="{{ f.href }}" download aria-label="{{ ut('Download file {file}', file=f.name) }}" data-result-download="{{ f.name }}">{{ ui('Download file') }}</a>
           </li>{% endfor %}
         </ul>
         {% else %}<p class="muted">{{ task_files_note }}</p>{% endif %}
@@ -163,7 +163,7 @@
                         aria-describedby="feedback-note-help" style="width:100%;box-sizing:border-box;"></textarea>
               <p id="feedback-note-help" class="muted">{{ ui("Up to 500 characters. Describe what would help. Feedback does not edit this answer or confirm that training completed.") }}</p>
               <div style="display:flex;flex-wrap:wrap;gap:var(--space-2);">
-                <button id="feedback-save" class="btn btn--primary" type="submit" style="min-height:44px;">{{ ui('Save feedback') }}</button>
+                <button id="feedback-save" class="btn" type="submit" style="min-height:44px;">{{ ui('Save feedback') }}</button>
                 <button id="feedback-cancel" class="btn btn--ghost" type="button" style="min-height:44px;">{{ ui('Cancel') }}</button>
               </div>
             </form>

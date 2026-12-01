@@ -62,7 +62,7 @@
   <section class="panel" aria-labelledby="ak-keys-title">
     <h2 id="ak-keys-title" tabindex="-1">Your keys</h2>
     <div id="ak-keys"></div>
-    <a id="ak-personal-link" href="/account/api-keys" hidden>Back to your keys</a>
+    <a id="ak-personal-link" href="/account/api-keys" hidden>Show your keys</a>
   </section>
 
   <details class="ak-secondary" id="ak-requests">
@@ -211,7 +211,10 @@
     });
 
     function keyList(keys, showOwner) {
-      if (!keys.length) return el('p', 'muted', 'No keys yet.');
+      if (!keys.length) {
+        var next = state.enabled ? 'Choose Create key to grant access.' : 'Ask your administrator to turn on key creation.';
+        return window.mvEmpty('No keys yet.', next, null, {compact: true});
+      }
       var list = el('ul', 'ak-key-list');
       keys.forEach(function (k) {
         var row = el('li', 'ak-key');
@@ -307,7 +310,7 @@
           note.appendChild(el('p', 'muted', 'The shared server access token is set. It never expires, has no scopes and is not tied to a person; its use is recorded as break-glass access. Prefer service accounts for programs.'));
         }
         var list = $('ak-sa-list'); list.textContent = '';
-        if (!(state.service_accounts || []).length) list.appendChild(el('p', 'muted', 'No service accounts yet.'));
+        if (!(state.service_accounts || []).length) list.appendChild(el('p', 'muted', 'No service accounts yet. Use Create service account to add an identity for an integration.'));
         (state.service_accounts || []).forEach(function (a) {
           var h = el('h3', null, a.slug + (a.disabled_at ? ' (disabled)' : ''));
           list.appendChild(h);

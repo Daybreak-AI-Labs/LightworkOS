@@ -65,14 +65,14 @@
           {% set touched = g.updated_at or g.created_at %}{% if touched %}<span class="g-row__id">{{ touched | datetime }}</span>{% endif %}
           {% set risk = g | risk_label %}{% if risk %}<span class="badge warn" title="Its wording mentions: {{ risk.reasons }}">Looks {{ risk.tier }} risk<span class="sr-only"> (its wording mentions: {{ risk.reasons }})</span></span>{% endif %}
         </div>
-        {% if g.description %}<p class="g-row__desc" dir="auto">{{ g.description[:160] }}</p>{% endif %}
+        {% if g.description %}<p class="g-row__desc" dir="auto"{% if g.description | length > 160 %} title="{{ g.description }}"{% endif %}>{{ g.description[:160] }}</p>{% endif %}
       </div>
       <details class="g-row__actions">
         <summary>Details<span class="sr-only"> for {{ g.title }}</span></summary>
         <div class="g-row__menu">
-          <a href="/goals/{{ g.id }}/trajectory">Steps</a>
-          <a href="/goals/{{ g.id }}/plan">Plan</a>
-          {% if g.status in ('failed', 'blocked') %}<a href="/goals/{{ g.id }}/errors">Problems</a>{% endif %}
+          <a href="/goals/{{ g.id }}/trajectory">Steps<span class="sr-only">: {{ g.title }}</span></a>
+          <a href="/goals/{{ g.id }}/plan">Plan<span class="sr-only">: {{ g.title }}</span></a>
+          {% if g.status in ('failed', 'blocked') %}<a href="/goals/{{ g.id }}/errors">Problems<span class="sr-only">: {{ g.title }}</span></a>{% endif %}
         </div>
       </details>
     </div>
@@ -128,23 +128,27 @@
       listEl.innerHTML = goals.map(rowHtml).join('');
     }
     function rowHtml(g) {
-        var d = (g.description || '').slice(0, 160);
+        var description = g.description || '';
+        var excerpt = description.slice(0, 160);
+        var descriptionTitle = description.length > 160 ? ' title="' + esc(description) + '"' : '';
         var touched = g.updated_at || g.created_at;
         var when = touched && window.mvWhen ? mvWhen(touched) : '';
         var label = window.LightworkRunStatus && window.LightworkRunStatus.label(g.status);
         label = label || (window.mvHuman ? mvHuman(g.status) : String(g.status).replace(/_/g, ' '));
         var gid = encodeURIComponent(g.id);
+        var title = esc(g.title);
+        var linkContext = '<span class="sr-only">: ' + title + '</span>';
         return '<div class="g-row" id="' + esc(g.id) + '" data-status="' + esc(g.status) + '">' +
-          '<div class="g-row__main"><h2 class="g-row__title"><a href="/chat/goal/' + gid + '"><bdi>' + esc(g.title) + '</bdi></a></h2>' +
+          '<div class="g-row__main"><h2 class="g-row__title"><a href="/chat/goal/' + gid + '"><bdi>' + title + '</bdi></a></h2>' +
           '<div class="g-row__meta">' +
           '<span class="badge ' + esc(g.status) + '">' + esc(label) + '</span>' +
           (when ? '<span class="g-row__id">' + esc(when) + '</span>' : '') +
           (g.risk_tier ? '<span class="badge warn" title="Its wording mentions: ' + esc(g.risk_reasons || '') + '">Looks ' + esc(g.risk_tier) + ' risk<span class="sr-only"> (its wording mentions: ' + esc(g.risk_reasons || '') + ')</span></span>' : '') + '</div>' +
-          (d ? '<p class="g-row__desc" dir="auto">' + esc(d) + '</p>' : '') + '</div>' +
-          '<details class="g-row__actions"><summary>Details<span class="sr-only"> for ' + esc(g.title) + '</span></summary><div class="g-row__menu">' +
-          '<a href="/goals/' + gid + '/trajectory">Steps</a>' +
-          '<a href="/goals/' + gid + '/plan">Plan</a>' +
-          (g.status === 'failed' || g.status === 'blocked' ? '<a href="/goals/' + gid + '/errors">Problems</a>' : '') + '</div></details></div>';
+          (excerpt ? '<p class="g-row__desc" dir="auto"' + descriptionTitle + '>' + esc(excerpt) + '</p>' : '') + '</div>' +
+          '<details class="g-row__actions"><summary>Details<span class="sr-only"> for ' + title + '</span></summary><div class="g-row__menu">' +
+          '<a href="/goals/' + gid + '/trajectory">Steps' + linkContext + '</a>' +
+          '<a href="/goals/' + gid + '/plan">Plan' + linkContext + '</a>' +
+          (g.status === 'failed' || g.status === 'blocked' ? '<a href="/goals/' + gid + '/errors">Problems' + linkContext + '</a>' : '') + '</div></details></div>';
     }
     function clearPrivate(message) {
       expired = true; ++generation; clearTimeout(timer); if (controller) controller.abort();

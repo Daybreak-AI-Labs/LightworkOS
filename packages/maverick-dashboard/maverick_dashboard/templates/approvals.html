@@ -1,9 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Approvals · Lightwork{% endblock %}
 {% block content %}
-  <header class="working-page-header">
-    <h1 class="page-title">Approvals</h1>
-  </header>
+  {% from "_hero.html" import hero %}
+  {{ hero('', 'Approvals', compact=true) }}
   {% set open_count = (approvals | length) + (flow_approvals | length) + (decision_count | default(0)) %}
   {% set private_count = private_count | default(0) %}
   <div id="approvals-current-state" data-flow-count="{{ flow_approvals | length }}" data-decision-count="{{ decision_count | default(0) }}" data-private-count="{{ private_count }}"

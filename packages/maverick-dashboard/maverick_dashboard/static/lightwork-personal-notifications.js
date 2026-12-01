@@ -193,7 +193,7 @@
     items.replaceChildren();
     if (!alerts.length) {
       const empty = document.createElement('p');
-      empty.textContent = 'No notifications yet.';
+      empty.textContent = 'No notifications yet. Task updates appear here when work needs your attention or finishes.';
       items.append(empty);
       return;
     }

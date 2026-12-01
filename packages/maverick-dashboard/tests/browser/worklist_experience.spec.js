@@ -2,22 +2,26 @@ const {test, expect} = require('@playwright/test');
 
 test.use({viewport: {width: 320, height: 667}});
 
-test('Tasks keeps the search and controls above the work list on a phone', async ({page}) => {
+test('Tasks keeps the search and controls above the work list on a phone', async ({page, request}) => {
+  const seeded = await request.post('/__browser_fixture/worklist-task');
+  expect(seeded.ok()).toBe(true);
+  const saved = await seeded.json();
   await page.goto('/chat');
   await page.locator('#cs-menu').click();
-  await page.getByRole('searchbox', {name: 'Filter recent chat titles'}).fill('Evidence limitations');
+  await page.getByRole('searchbox', {name: 'Filter recent chat titles'}).fill(saved.result_query);
   await page.getByRole('link', {name: 'Find older chats and task contents', exact: true}).click();
   const search = page.getByRole('searchbox', {name: 'Search tasks by title, request or saved result'});
-  await expect(search).toHaveValue('Evidence limitations');
+  await expect(search).toHaveValue(saved.result_query);
   await expect(search).toBeInViewport();
+  await expect(page.locator('#run-search-status')).toContainText('1 matching task found');
   const results = page.getByRole('tabpanel');
-  const task = results.getByRole('link', {name: 'Browser captured result', exact: true});
+  const task = results.getByRole('link', {name: saved.title, exact: true});
   await expect(task).toBeInViewport();
   const row = task.locator('xpath=ancestor::div[contains(@class,"g-row ") or @class="g-row"][1]');
   await expect(row.getByRole('link', {name: 'Steps'})).toBeHidden();
   await row.locator('summary').click();
   await expect(row.getByRole('link', {name: 'Steps'})).toBeVisible();
-  expect(new URL(page.url()).searchParams.get('q')).toBe('Evidence limitations');
+  expect(new URL(page.url()).searchParams.get('q')).toBe(saved.result_query);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
 

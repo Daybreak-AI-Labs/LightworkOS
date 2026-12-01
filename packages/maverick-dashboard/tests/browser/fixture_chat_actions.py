@@ -1,9 +1,21 @@
 """Synthetic local chat lifecycle data; no inference or customer work."""
+from uuid import uuid4
+
 from fastapi import Form
 from maverick.paths import tenant_scope
 
 
 def install(app, world, tenant, principal):
+    @app.post("/__browser_fixture/worklist-task", include_in_schema=False)
+    async def fixture_worklist_task():
+        marker = uuid4().hex[:8]
+        title = f"Worklist browser task {marker}"
+        result_query = f"Reviewed evidence {marker}"
+        with tenant_scope(tenant=tenant):
+            goal_id = world.create_goal(title, "Synthetic worklist review", owner=principal)
+            world.set_goal_status(goal_id, "done", result=f"{result_query}.")
+        return {"goal_id": goal_id, "title": title, "result_query": result_query}
+
     @app.post("/__browser_fixture/print", include_in_schema=False)
     async def fixture_print():
         cells = ["LongUnbrokenCell" * 12] * 8

@@ -19,10 +19,10 @@ test('a mobile completion notification opens the verified file and downloads its
   const files = page.locator('#task-files');
   const downloads = files.getByRole('link');
   await expect(downloads).toHaveCount(2);
-  await expect(downloads.first()).toHaveAccessibleName('Download workbook-verified.csv');
+  await expect(downloads.first()).toHaveAccessibleName('Download file workbook-verified.csv');
   await expect(downloads.first()).toHaveAttribute('href', corrected_href);
   await expect(downloads.first()).toBeInViewport({ratio: 1});
-  await expect(downloads.last()).toHaveAccessibleName('Download workbook-draft.csv');
+  await expect(downloads.last()).toHaveAccessibleName('Download file workbook-draft.csv');
   await expect(files.getByText('Final file', {exact: true})).toBeVisible();
 
   const [download] = await Promise.all([page.waitForEvent('download'), downloads.first().click()]);

@@ -57,6 +57,7 @@
     <strong>AI services</strong>
     <span class="badge {{ workspace.badge_class }}">{{ workspace.verdict_label }}</span>
     <span class="muted">{{ workspace.summary }}</span>
+    {% if workspace.reason %}<span class="muted">{{ workspace.reason }}</span>{% endif %}
     {% if workspace.next_action %}<a href="{{ workspace.next_action.href }}">{{ workspace.next_action.label }}</a>{% endif %}
   </div>
 
@@ -1017,7 +1018,7 @@
   </div>
   <details class="settings-history">
     <summary>Settings history</summary>
-    <p class="muted">The <a href="/audit?kind=setting_changed">Activity log</a> shows who changed a setting and when. A change counts as saved when its entry says it finished. If that step could not be recorded, refresh Settings and the Activity log before trying again.</p>
+    <p class="muted">The <a href="/audit?kind=setting_changed">Activity log</a> shows who changed a setting and when. A change counts as saved only when its entry says it finished. If that step could not be recorded, refresh Settings and the Activity log before trying again.</p>
   </details>
   <style>
     .settings-saved { border-color: var(--brand-border); background: var(--brand-subtle); margin-bottom: var(--space-4); }
