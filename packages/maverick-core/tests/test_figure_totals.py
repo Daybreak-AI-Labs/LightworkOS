@@ -1198,4 +1198,3 @@ def test_drift_issues_ignores_small_non_currency_decimals_but_flags_currency():
     assert drift_issues("Total fee is $12.34.", "computed total: 12.50") != []
     # Larger non-currency figures (>= 100) are still checked for drift.
     assert drift_issues("Counted 1,647.56 units.", "computed: 1647.38") != []
-

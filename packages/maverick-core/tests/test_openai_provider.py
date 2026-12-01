@@ -197,4 +197,3 @@ async def test_openai_complete_async_streams_on_delta():
     assert deltas == ["Hi ", "there"]
     assert out.text == "Hi there"
     assert budget.input_tokens == 8 and budget.output_tokens == 3
-

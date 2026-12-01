@@ -378,4 +378,3 @@ async def test_defensive_check_rejection_is_bounded_by_patch_revision_attempts(a
         assert await agent._validate_final_patch(state, "patch", cfg) is _NEXT_TURN
     assert agent._patch_revision_attempts == _MAX_PATCH_REVISION_ATTEMPTS
     assert await agent._validate_final_patch(state, "patch", cfg) is None
-

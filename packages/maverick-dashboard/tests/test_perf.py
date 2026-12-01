@@ -322,4 +322,3 @@ def test_api_ttl_cache_eviction_and_loop_scoped_locks():
     first = asyncio.run(_get_lock_id())
     second = asyncio.run(_get_lock_id())
     assert first != second
-

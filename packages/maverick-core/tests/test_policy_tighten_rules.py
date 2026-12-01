@@ -735,4 +735,3 @@ def test_enterprise_org_blocks_tenant_enabling_web_search(consumer):
     caps, ignored = consumer(org, tenant, lambda: config.load_config().get("capabilities", {}))
     assert caps.get("web_search") is not True
     assert "capabilities.web_search" in ignored
-

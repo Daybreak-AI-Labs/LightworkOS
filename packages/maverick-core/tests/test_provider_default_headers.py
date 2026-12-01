@@ -86,4 +86,3 @@ def test_openai_compatible_providers_forward_default_headers():
         client = get_provider_client(name, default_headers={"x-residency": "eu"}, **kw)
         assert client._sync.default_headers.get("x-residency") == "eu"
         assert client._async.default_headers.get("x-residency") == "eu"
-
