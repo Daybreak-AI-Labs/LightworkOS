@@ -1516,4 +1516,6 @@ jobs:
       - name: Test Python client SDK
         run: |
           python -m pip install --constraint requirements/ci.txt -e ./sdks/python-client pytest httpx
-          python -m pytest -q sdks/python-client/tests
+          # The standalone client does not install the kernel imported by the
+          # repository-wide pytest fixtures.
+          python -m pytest -q --confcutdir=sdks/python-client sdks/python-client/tests

@@ -225,12 +225,13 @@ def write_ledger(
     report: HindsightReport, *, before_label: str, path: Path | str | None = None,
     now: float | None = None,
 ) -> bool:
-    """Append an aggregate summary and a separate audit event; never raises.
+    """Append an aggregate summary and a separate audit event.
 
     True means both writes reported success, not that signing was enabled or
     that coverage proves improved task outcomes. False can follow a committed
     local summary: these stores do not share a transaction, so inspect before
-    retrying. The local summary file itself is not a signed ledger.
+    retrying. An explicit audit refusal propagates for callers to report.
+    The local summary file itself is not a signed ledger.
     """
     try:
         from . import dreaming
