@@ -10,6 +10,8 @@ from html.parser import HTMLParser
 import pytest
 from fastapi.testclient import TestClient
 
+from test_support.element_text import element_attributes, element_texts
+
 
 @pytest.fixture
 def page_env(monkeypatch, tmp_path):
@@ -75,8 +77,10 @@ def test_goal_page_folds_the_kernels_withheld_markers_and_renders_prose(page_env
     assert 'id="events" role="log" aria-live="polite" aria-label="Goal progress" tabindex="0"' in text
     assert "class=\"steps\"" in text
     assert "'[' + fmtAgent(e.agent) + '] '" not in text
-    # Status stays machine-readable for the scripts; the page shows no raw badge.
-    assert re.search(r'id="status" class="badge done" data-status="done"[^>]* hidden>Done<', text)
+    # The visible status is plain language and stays machine-readable.
+    status, = element_attributes(text, "span", {"id": "status"})
+    assert status["data-status"] == "done" and "hidden" not in status
+    assert element_texts(text, "span", {"id": "status"}) == ["Done"]
     # The chat shell exposes the real, role-filtered product navigation.
     assert 'class="chat-shell' in text
     assert 'aria-label="Chats"' in text
@@ -93,7 +97,9 @@ def test_blocked_goal_reads_as_paused_and_keeps_the_question_in_the_conversation
     world.ask("Which audience first?", goal_id=gid)
 
     text = client.get(f"/chat/goal/{gid}").text
-    assert re.search(r'id="status" class="badge blocked" data-status="blocked"[^>]* hidden>Paused<', text)
+    status, = element_attributes(text, "span", {"id": "status"})
+    assert status["data-status"] == "blocked" and "hidden" not in status
+    assert element_texts(text, "span", {"id": "status"}) == ["Paused"]
     assert "Lightwork needs one thing from you" in text
     assert 'id="qa-thread"' in text
     # Answering re-opens the live stream instead of leaving the page on a

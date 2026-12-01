@@ -1,6 +1,7 @@
 """Approval queue page + approve/deny endpoints."""
 from __future__ import annotations
 
+import re
 import time
 
 import pytest
@@ -75,8 +76,8 @@ def test_pending_approval_shows_on_page(monkeypatch, tmp_path):
     assert "X-Lightwork-Approval-State" in text
     assert "saved but not in effect yet" in text
     assert "This older request is missing the details needed to approve it safely" in text
-    assert 'data-action="approve" disabled' in text
-    assert 'data-action="deny">Reject &#34;Rm rf&#34;</button>' in text
+    assert re.search(r'data-action="approve"[^>]* disabled', text)
+    assert 'data-action="deny" aria-label="Reject &#34;Rm rf&#34;">Reject</button>' in text
     assert 'data-action="revise">Send back for changes</button>' in text
     assert "window.prompt" not in text
     assert "'Failed: '" not in text and "String(e)" not in text
@@ -490,7 +491,7 @@ def test_approval_card_reads_plainly_with_fingerprints_tucked_away(monkeypatch, 
     assert "This is Lightwork's suggestion — the decision is yours." in text
     assert "Up to $0.25" in text
     assert "Technical details (for auditors)" in text
-    assert '>Approve &#34;Send email&#34;</button>' in text
+    assert 'aria-label="Approve &#34;Send email&#34;"' in text
     # Fingerprints only appear inside the collapsed auditor section.
     before_tech = text.split("Technical details (for auditors)")[0]
     assert card["target"]["sha256"] not in before_tech

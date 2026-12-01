@@ -1343,6 +1343,7 @@ class PGGoal:
     execution_principal: str = ""
     domain: str = ""
     project_id: int | None = None
+    completed_at: float | None = None
 
 
 def _seal(text, context=None):
@@ -1420,8 +1421,8 @@ def _dec_goal_row(row) -> PGGoal:
     """Build a PGGoal from a row, unsealing the at-rest-encrypted text columns
     (title / description / result). Reuses the SQLite backend's field codec so
     sealing semantics (legacy-plaintext passthrough, strict-mode withhold) are
-    identical across backends. No-op when at-rest encryption is off. Column 13,
-    when selected, is ``tenant_id IS NULL`` (see :func:`_unseal`)."""
+    identical across backends. When selected, columns 13 and 14 hold
+    ``tenant_id IS NULL`` (see :func:`_unseal`) and ``completed_at``."""
     legacy = len(row) > 13 and bool(row[13])
     return _goal_from_decoded_row(row, _unseal(row[2], "goals.title", legacy_row=legacy),
                                   _unseal(row[3], "goals.description", legacy_row=legacy),
@@ -1436,6 +1437,7 @@ def _goal_from_decoded_row(row, title, description, result) -> PGGoal:
         str(row[10] or "") if len(row) > 10 else "",
         str(row[11] or "") if len(row) > 11 else "",
         (int(row[12]) if row[12] is not None else None) if len(row) > 12 else None,
+        float(row[14]) if len(row) > 14 and row[14] is not None else None,
     )
 
 
@@ -2164,7 +2166,7 @@ class PostgresWorldModel:
         sql = (
             "SELECT id, parent_id, title, description, status, "
             "created_at, updated_at, deadline, result, owner, execution_principal, "
-            "domain, project_id, tenant_id IS NULL "
+            "domain, project_id, tenant_id IS NULL, completed_at "
             "FROM goals WHERE id=%s"
         )
         p: list = [goal_id]
@@ -2192,7 +2194,7 @@ class PostgresWorldModel:
         sql = (
             "SELECT id, parent_id, title, description, status, "
             "created_at, updated_at, deadline, result, owner, execution_principal, "
-            "domain, project_id, tenant_id IS NULL FROM goals WHERE id = ANY(%s)"
+            "domain, project_id, tenant_id IS NULL, completed_at FROM goals WHERE id = ANY(%s)"
         )
         if scope:
             sql += " AND " + scope
@@ -2558,7 +2560,7 @@ class PostgresWorldModel:
         sealed = at_rest_enabled()
         cols = ("SELECT id, parent_id, title, description, status, "
                 "created_at, updated_at, deadline, result, owner, "
-                "execution_principal, domain, project_id, tenant_id IS NULL FROM goals")
+                "execution_principal, domain, project_id, tenant_id IS NULL, completed_at FROM goals")
         frag, fparams = _tenant_scope()
         cap = max(1, int(limit))
         if sealed:
@@ -3255,7 +3257,7 @@ class PostgresWorldModel:
         frag, fparams = _tenant_scope("g.tenant_id")
         sql = ("SELECT g.id, g.parent_id, g.title, g.description, g.status, "
                "g.created_at, g.updated_at, g.deadline, g.result, g.owner, "
-               "g.execution_principal, g.domain, g.project_id, g.tenant_id IS NULL FROM goals g "
+               "g.execution_principal, g.domain, g.project_id, g.tenant_id IS NULL, g.completed_at FROM goals g "
                "JOIN goal_origins o ON o.goal_id = g.id "
                "WHERE o.kind=%s AND o.ref=%s")
         params: list = [str(kind), str(ref)]
@@ -3294,7 +3296,7 @@ class PostgresWorldModel:
         sql = (
             "SELECT id, parent_id, title, description, status, "
             "created_at, updated_at, deadline, result, owner, execution_principal, "
-            "domain, project_id, tenant_id IS NULL "
+            "domain, project_id, tenant_id IS NULL, completed_at "
             "FROM goals "
             "WHERE status IN ('pending', 'in_progress', 'running')"
         )
@@ -3389,7 +3391,7 @@ class PostgresWorldModel:
             cur.execute(
                 "SELECT id, parent_id, title, description, status, "
                 "created_at, updated_at, deadline, result, owner, execution_principal, "
-                "domain, project_id, tenant_id IS NULL FROM goals WHERE id IN ("
+                "domain, project_id, tenant_id IS NULL, completed_at FROM goals WHERE id IN ("
                 "SELECT id FROM (SELECT id, ROW_NUMBER() OVER "
                 "(PARTITION BY domain ORDER BY id DESC) AS n "
                 f"FROM goals WHERE {' AND '.join(conds)}) ranked WHERE n <= %s) "
@@ -3435,7 +3437,7 @@ class PostgresWorldModel:
         sql = (
             "SELECT id, parent_id, title, description, status, "
             "created_at, updated_at, deadline, result, owner, execution_principal, "
-            "domain, project_id, tenant_id IS NULL "
+            "domain, project_id, tenant_id IS NULL, completed_at "
             "FROM goals"
         )
         params: list = []
@@ -3479,7 +3481,7 @@ class PostgresWorldModel:
         """Completed root tasks with saved output for the owner's Results page
         (mirrors SQLite); subtasks stay in their parent conversation."""
         sql = ("SELECT id, parent_id, title, description, status, created_at, updated_at, "
-               "deadline, result, owner, execution_principal, domain, project_id, tenant_id IS NULL FROM goals "
+               "deadline, result, owner, execution_principal, domain, project_id, tenant_id IS NULL, completed_at FROM goals "
                "WHERE owner = %s AND parent_id IS NULL AND status = 'done' AND result IS NOT NULL")
         params: list = [str(owner)]
         frag, fparams = _tenant_scope()
@@ -3497,7 +3499,7 @@ class PostgresWorldModel:
                              limit: int = 250) -> list[tuple]:
         """Tenant and owner predicates precede the bounded keyset page."""
         sql = ("SELECT id,parent_id,title,description,status,created_at,updated_at,deadline,"
-               "result,owner,execution_principal,domain,project_id,tenant_id IS NULL,alert_state_revision,"
+               "result,owner,execution_principal,domain,project_id,tenant_id IS NULL,completed_at,alert_state_revision,"
                "alert_result_revision FROM goals WHERE owner=%s AND id>%s AND "
                "(status NOT IN ('done','cancelled') OR updated_at>=%s OR "
                "EXISTS(SELECT 1 FROM questions q WHERE q.goal_id=goals.id AND q.answer IS NULL))")
@@ -3511,8 +3513,8 @@ class PostgresWorldModel:
         with self._tx() as cur:
             cur.execute(sql, tuple(params))
             rows = cur.fetchall()
-        return [(goal, int(row[14]), int(row[15]))
-                for goal, row in zip(_dec_goal_rows([row[:14] for row in rows]), rows, strict=True)]
+        return [(goal, int(row[15]), int(row[16]))
+                for goal, row in zip(_dec_goal_rows([row[:15] for row in rows]), rows, strict=True)]
 
     def conversation_summaries(self, *, owner: str | None = None,
                                limit: int = 25, before_id: int | None = None):
@@ -3568,7 +3570,7 @@ class PostgresWorldModel:
         sql = (
             "SELECT id, parent_id, title, description, status, "
             "created_at, updated_at, deadline, result, owner, execution_principal, "
-            "domain, project_id, tenant_id IS NULL "
+            "domain, project_id, tenant_id IS NULL, completed_at "
             "FROM goals"
         )
         if frag:
@@ -3584,7 +3586,7 @@ class PostgresWorldModel:
         sql = (
             "SELECT id, parent_id, title, description, status, "
             "created_at, updated_at, deadline, result, owner, execution_principal, "
-            "domain, project_id, tenant_id IS NULL "
+            "domain, project_id, tenant_id IS NULL, completed_at "
             "FROM goals "
             "WHERE status IN ('active', 'blocked')"
         )
@@ -3604,7 +3606,7 @@ class PostgresWorldModel:
         sql = (
             "SELECT id, parent_id, title, description, status, "
             "created_at, updated_at, deadline, result, owner, execution_principal, "
-            "domain, project_id, tenant_id IS NULL "
+            "domain, project_id, tenant_id IS NULL, completed_at "
             "FROM goals "
             "WHERE status IN ('active', 'pending')"
         )
@@ -3635,7 +3637,7 @@ class PostgresWorldModel:
             cur.execute(
                 "SELECT id, parent_id, title, description, status, created_at, "
                 "updated_at, deadline, result, owner, execution_principal, "
-                "domain, project_id, tenant_id IS NULL "
+                "domain, project_id, tenant_id IS NULL, completed_at "
                 "FROM goals WHERE "
                 + " AND ".join(conds)
                 + " ORDER BY updated_at DESC LIMIT %s",
@@ -3649,7 +3651,7 @@ class PostgresWorldModel:
         sql = (
             "SELECT id, parent_id, title, description, status, created_at, "
             "updated_at, deadline, result, owner, execution_principal, "
-            "domain, project_id, tenant_id IS NULL "
+            "domain, project_id, tenant_id IS NULL, completed_at "
             "FROM goals WHERE parent_id = %s"
         )
         params: list = [parent_id]

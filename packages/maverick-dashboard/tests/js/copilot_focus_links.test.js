@@ -10,7 +10,8 @@ const base = path.resolve(__dirname, "../../maverick_dashboard");
 const read = name => fs.readFileSync(path.join(base, name), "utf8");
 const tick = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); };
 const response = body => ({ok: true, status: 200, redirected: false, json: async () => body});
-const PAGE = '<form><fieldset><legend>Stop tasks that go over a limit</legend>' +
+const PAGE = '<aside id="page-drawer"><button id="page-copilot" data-copilot-toggle>Task help</button></aside>' +
+  '<form><fieldset><legend>Stop tasks that go over a limit</legend>' +
   '<input id="settings-task-budget" type="number"></fieldset></form>' +
   '<h2 id="invite-email">Invite someone by email</h2><div><input type="hidden" name="x"><input id="invite-address" type="email"></div>';
 
@@ -99,5 +100,19 @@ test("a setting row named with underscores can be the focus target", async () =>
   h.get("mv-copilot-form").dispatchEvent(new h.w.Event("submit", {cancelable: true})); await tick();
   assert.equal(h.d.querySelector(".mv-copilot__goto").getAttribute("href"),
                "/settings/all?group=protected-work-area#lw-focus=sa-sandbox-task_folders-label");
+  h.close();
+});
+
+
+test("closing Copilot returns to the header if the original launcher is inert", async () => {
+  const h = harness("http://localhost/settings", BUDGET);
+  const trigger = h.get("page-copilot");
+  trigger.focus();
+  trigger.click();
+  await tick();
+  assert.equal(h.d.activeElement, h.get("mv-copilot-input"));
+  h.get("page-drawer").setAttribute("inert", "");
+  h.get("mv-copilot-close").click();
+  assert.equal(h.d.activeElement, h.get("mv-copilot-fab"));
   h.close();
 });

@@ -85,6 +85,7 @@
   </section>
   {% else %}
   {% if deliverable %}<p class="muted">{{ deliverable.deliverable }}</p>{% endif %}
+  <p class="muted">Native task files and attachments stay in the workspace.</p>
 
   {% if rendered and rendered.table %}
     <table>
@@ -92,13 +93,13 @@
       <tbody>{% for row in rendered.table.rows %}<tr>{% for c in row %}<td>{{ c }}</td>{% endfor %}</tr>{% endfor %}</tbody>
     </table>
   {% elif goal.result %}
-    <div class="prose" data-markdown>{{ goal.result }}</div>
+    <div class="prose" lang="und" dir="auto" data-user-content data-markdown>{{ goal.result }}</div>
   {% else %}
     <p class="muted">No result yet. The result appears here when the task finishes.</p>
   {% endif %}
 
   {% if artifacts %}
-    <div class="section-head"><h2>Files</h2></div>
+    <div class="section-head"><h2>Artifact previews</h2></div>
     {% for a in artifacts %}
       <div class="artifact">
         <div class="artifact__head">{{ a.title or 'Untitled' }}
@@ -111,7 +112,7 @@
         {% elif a.kind in ('code', 'json', 'csv') %}
           <pre tabindex="0" lang="und" dir="auto"><code>{{ a.prose }}</code></pre>
         {% else %}
-          <div class="prose" data-markdown>{{ a.prose }}</div>
+          <div class="prose" lang="und" dir="auto" data-user-content data-markdown>{{ a.prose }}</div>
         {% endif %}
       </div>
     {% endfor %}

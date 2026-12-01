@@ -34,6 +34,9 @@ test('a run that stopped on a broken AI connection reads Stopped, other pauses r
     assert.equal(rs.label('blocked', kind), 'Stopped', kind);
   }
   for (const kind of ['spending_limit', 'other', '', undefined]) assert.equal(rs.label('blocked', kind), 'Paused');
+  assert.equal(rs.label('blocked', 'question_waiting'), 'Waiting for your answer');
+  assert.equal(rs.label('blocked', 'decision_waiting'), 'Waiting for your decision');
+  assert.equal(rs.label('active', 'approval_waiting'), 'Waiting for approval');
   // The stop kind only matters for a paused run.
   assert.equal(rs.label('active', 'internal_error'), 'Working');
 });

@@ -6,7 +6,13 @@
   {# One vocabulary with the open chat's status (run_status.py); the chat page
      keeps the open task's row in step as its run changes. #}
   {% set state_label = ui(t.state_label) if t.state_label else '' %}
-  <li><a data-conversation-root="{{ t.id }}" href="/chat/goal/{{ t.target_id }}"{% if t.active %} class="active" aria-current="true"{% endif %}{% if state_label %} aria-describedby="chat-status-{{ t.id }}"{% endif %} title="{{ t.title }}" lang="und" dir="auto">{% if t.pinned %}{{ ui('Pinned:') }} {% endif %}<bdi lang="und" dir="auto" data-user-content>{{ t.title }}</bdi>{% if t.archived %} {{ ui('(archived)') }}{% endif %}</a>{% if state_label %}<span class="cs-list__status cs-list__status--{{ t.status }}" id="chat-status-{{ t.id }}">{{ state_label }}</span>{% endif %}</li>
+  <li>
+    <a data-conversation-root="{{ t.id }}" href="/chat/goal/{{ t.target_id }}"{% if t.active %} class="active" aria-current="true"{% endif %}{% if state_label or t.updated_at %} aria-describedby="{% if state_label %}chat-status-{{ t.id }}{% endif %}{% if state_label and t.updated_at %} {% endif %}{% if t.updated_at %}chat-updated-{{ t.id }}{% endif %}"{% endif %} title="{{ t.title }}">
+      <span class="cs-list__title">{% if t.pinned %}{{ ui('Pinned:') }} {% endif %}<bdi lang="und" dir="auto" data-user-content>{{ t.title }}</bdi>{% if t.archived %} {{ ui('(archived)') }}{% endif %}</span>
+      {% if t.updated_at %}{% set updated = t.updated_at | datetime('absolute') %}<span id="chat-updated-{{ t.id }}" class="cs-list__time" aria-hidden="true" title="{{ updated }}">{{ updated }}</span>{% endif %}
+    </a>
+    {% if state_label %}<span class="cs-list__status cs-list__status--{{ t.status }}" id="chat-status-{{ t.id }}">{{ state_label }}</span>{% endif %}
+  </li>
   {% else %}
   <li class="cs-empty">{{ ui('No chats yet.') }}{% if can_create_goal %} <a href="/chat" style="display:inline; padding:0;">{{ ui('Start a chat') }}</a>{% endif %}</li>
   {% endfor %}

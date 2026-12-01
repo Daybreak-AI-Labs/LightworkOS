@@ -40,13 +40,12 @@ def test_every_tour_step_names_a_control_on_its_page(client, monkeypatch):
 
 
 def test_chat_help_step_points_at_the_copilot_button_chat_shows(client):
-    # Live: the step pointed at the floating Copilot button, which Chat hides
-    # in favour of the Copilot button in its own top bar.
+    # The shared Copilot launcher is present in the Chat header.
     from maverick_dashboard.product_tour import STEPS
 
     html = client.get("/chat").text
     target = dict((step[0], step[3]) for step in STEPS["/chat"])["help"]
-    assert target == "cs-copilot" and 'id="cs-copilot"' in html and "data-copilot-toggle" in html
+    assert target == "mv-copilot-fab" and html.count('id="mv-copilot-fab"') == 1
 
 
 def test_tasks_links_to_background_work_both_ways(client):

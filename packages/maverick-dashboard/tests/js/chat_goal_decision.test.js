@@ -17,14 +17,15 @@ function decision(id, goal) {
           options: [{number: 1, label: "Retry", effect: "Runs it again."}, {number: 2, label: "Report it", effect: "Says it did not run."}]};
 }
 
-test("the task page shows only that task's decisions and answers through the same API", async () => {
+test("the task page shows only that task's decisions and answers through the same API", async t => {
   const dom = new JSDOM(`<section id="decision-requests" data-goal="10" hidden>
       <div data-decision-list></div><p role="status" data-decision-status></p></section>`,
     {url: "https://fixture.invalid/chat/goal/10", runScripts: "outside-only"});
   const w = dom.window, calls = [];
+  t.after(() => w.close());
   w.mvFetchJSON = async (url, options) => {
     calls.push([url, options && options.body]);
-    if (url === "/api/v1/decisions") return {decisions: [decision(1, 10), decision(2, 11)]};
+    if (url === "/api/v1/decisions?goal_id=10") return {decisions: [decision(1, 10), decision(2, 11)]};
     return {message: "Your choice was sent. The task continues."};
   };
   w.eval(script); await flush();
@@ -40,11 +41,12 @@ test("the task page shows only that task's decisions and answers through the sam
   assert.match(cards[0].textContent, /The task continues/);
 });
 
-test("with no decision for this task the section stays hidden", async () => {
+test("with no decision for this task the section stays hidden", async t => {
   const dom = new JSDOM(`<section id="decision-requests" data-goal="10" hidden>
       <div data-decision-list></div><p role="status" data-decision-status></p></section>`,
     {url: "https://fixture.invalid/chat/goal/10", runScripts: "outside-only"});
   dom.window.mvFetchJSON = async () => ({decisions: [decision(2, 11)]});
+  t.after(() => dom.window.close());
   dom.window.eval(script); await flush();
   assert.equal(dom.window.document.getElementById("decision-requests").hidden, true);
 });

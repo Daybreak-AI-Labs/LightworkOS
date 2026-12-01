@@ -668,7 +668,7 @@ def test_list_goals_omits_domain_and_project_id_predicates_when_unset(monkeypatc
 
     sql, params = cur.calls[0]
     # The last selected column says whether the row is a legacy no-tenant row.
-    assert "domain, project_id, tenant_id IS NULL FROM goals" in sql
+    assert "domain, project_id, tenant_id IS NULL, completed_at FROM goals" in sql
     assert "domain = %s" not in sql
     assert "project_id = %s" not in sql
     assert params == ()

@@ -7,6 +7,7 @@ const path = require("node:path");
 const { JSDOM } = require("jsdom");
 
 const shell = fs.readFileSync(path.resolve(__dirname, "../../maverick_dashboard/templates/chat_base.html"), "utf8");
+const finder = fs.readFileSync(path.resolve(__dirname, "../../maverick_dashboard/static/lightwork-navfinder.js"), "utf8");
 const start = shell.indexOf("    // Small screens: the Menu button opens the sidebar as a drawer.");
 const end = shell.indexOf("    // Filter the recents list as you type.");
 const drawer = shell.slice(start, end);
@@ -87,6 +88,27 @@ test("the drawer keeps keyboard focus in visible navigation and restores the bac
   assert.equal(main.hasAttribute('inert'), false);
   assert.ok(side.hasAttribute('inert'));
   assert.equal(doc.activeElement.id, 'cs-menu');
+  dom.window.close();
+});
+
+test("closing Search from the mobile drawer returns focus to the Chat menu", () => {
+  const dom = open(), doc = dom.window.document;
+  doc.body.insertAdjacentHTML("beforeend", `<dialog id="navfinder-dialog">
+    <button id="navfinder-close">Close search</button><input id="navfinder-input">
+    <p id="navfinder-count"></p><div id="navfinder-results"></div><p id="navfinder-empty"></p>
+  </dialog>`);
+  dom.window.eval(finder);
+  dom.window.LightworkNavFinder.init(doc);
+  const menu = doc.getElementById("cs-menu"), search = doc.getElementById("navfinder-open");
+  const input = doc.getElementById("navfinder-input"), dialog = doc.getElementById("navfinder-dialog");
+  menu.click();
+  search.focus();
+  search.click();
+  assert.ok(search.closest("[inert]"));
+  assert.equal(doc.activeElement, input);
+  input.dispatchEvent(new dom.window.KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
+  assert.equal(dialog.open, false);
+  assert.equal(doc.activeElement, menu);
   dom.window.close();
 });
 

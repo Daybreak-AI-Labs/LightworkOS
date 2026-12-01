@@ -311,10 +311,8 @@ def _task_cost(request, message: str, page: str, selected_goal_id: int | None):
 
 def _task_files(request, message: str, page: str, selected_goal_id: int | None):
     """The files one task saved, with the same access and release rule as its page."""
-    from maverick.task_files import files_for
-
     from .app import _world
-    from .task_files_view import release_state
+    from .task_files_view import context
 
     auth.require_permission(request, "view")
     identifier = _task_id(message, page, selected_goal_id)
@@ -330,17 +328,28 @@ def _task_files(request, message: str, page: str, selected_goal_id: int | None):
     except HTTPException:
         return _answer("I can't access that task in this account and workspace.", "/goals", "Open Tasks", "Tasks")
     title, href = _bounded(goal.title), f"/chat/goal/{identifier}#task-files"
-    files = files_for(world, identifier)
+    projection = context(world, goal, request_url=str(request.url))
+    files = projection["task_files"]
+    unavailable = projection["task_files_selection_note"]
     if not files:
+        if unavailable:
+            return _answer(unavailable, f"/chat/goal/{identifier}#task-file-selection-note",
+                           "Open the task", "Task files")
         return _answer(f"Checked task ‘{title}’ {_checked_at()}. It has not saved any files to download. "
                        "Its answer is on the task page.", f"/chat/goal/{identifier}", "Open the task", "Task files")
-    names = "; ".join(_bounded(f.name) for f in files[:8])
+    names = "; ".join(_bounded(file["name"]) for file in files[:8])
     more = f" and {len(files) - 8} more" if len(files) > 8 else ""
-    released, note = release_state(world, goal)
     reply = (f"Checked task ‘{title}’ {_checked_at()}. It saved {len(files)} "
              f"{'file' if len(files) == 1 else 'files'}: {names}{more}. ")
+    primary = projection["task_files_primary_href"]
+    if primary and projection["task_files_released"]:
+        final = next(file for file in files if file["href"] == primary)
+        reply += f"The final file is ‘{_bounded(final['name'])}’. "
+    elif unavailable:
+        reply += unavailable + " "
     pronoun = "it" if len(files) == 1 else "them"
-    reply += (f"Download {pronoun} under the answer, in Files from this task." if released else note)
+    reply += (f"Download {pronoun} in Files from this task." if projection["task_files_released"]
+              else projection["task_files_note"])
     return _answer(reply, href, "Open the task's files", "Task files")
 
 

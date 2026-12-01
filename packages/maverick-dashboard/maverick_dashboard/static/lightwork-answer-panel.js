@@ -17,9 +17,25 @@
   function cgErr(failure, action) { return window.mvErrorText(failure, action); }
   function dirty() {
     var editor = panel.querySelector('#edit-text'), note = panel.querySelector('#signoff-note'), feedback = panel.querySelector('#feedback-note');
+    var finalFile = panel.querySelector('#answer-final-file');
     return !!((editor && (editor.readOnly || editor.value !== editor.dataset.savedText)) || (note && note.value.trim()) ||
+      (finalFile && finalFile.value !== (finalFile.dataset.savedValue || '')) ||
       pendingFeedback || panel.querySelector('[data-reason][aria-pressed="true"]') ||
       (feedback && feedback.value !== (feedback.dataset.savedText || '')));
+  }
+  function renderAnswer() {
+    if (window.lwMarkdown) window.lwMarkdown.upgrade(panel);
+    var files = new Map();
+    panel.querySelectorAll('[data-result-download]').forEach(function (link) {
+      files.set(link.href, link.dataset.resultDownload);
+    });
+    // Keep links with distinct descriptions or surrounding prose. Suppress
+    // a repeated standalone filename only when the same link is in Files.
+    panel.querySelectorAll('#result p > a').forEach(function (link) {
+      var name = files.get(link.href), row = link.parentElement;
+      if (!name || row.textContent.trim() !== name || link.textContent.trim() !== name || row.children.length !== 1) return;
+      row.remove();
+    });
   }
   function clearPrivate() {
     denied = true; generation++;
@@ -167,6 +183,7 @@
       var note = panel.querySelector('#feedback-note'), save = panel.querySelector('#feedback-save');
       var cancel = panel.querySelector('#feedback-cancel'), recover = panel.querySelector('#feedback-recover');
       var current = panel.querySelector('#feedback-saved'), review = panel.querySelector('#feedback-review');
+      if (!up || !down || !form || !review || !recover) return;
       var key = 'lightwork-answer-feedback:' + context + ':' + goalId, binding = null, chosen = null, chosenReason = '';
       var reasonChips = Array.from(panel.querySelectorAll('[data-reason]'));
       var reasonQuestion = panel.querySelector('#feedback-reason-q');
@@ -196,9 +213,13 @@
         [up,down].forEach(function (button) { var selected = button.dataset.rating === rating;
           button.classList.toggle('is-active', selected); button.setAttribute('aria-pressed', String(selected)); });
       }
-      function display(value) {
+      function display(value, explicit) {
         current.replaceChildren();
-        if (!value) { say(current, 'No saved feedback is available in the current records.'); return; }
+        if (!value) {
+          if (explicit) say(current, 'No saved feedback is available in the current records.');
+          if (!chosen) show('');
+          return;
+        }
         var label = document.createElement('p');
         say(label, (value.rating === 'up' ? 'Useful' : 'Needs improvement') +
           (value.legacy ? ' · earlier feedback: the answer version was not recorded' : value.current_result ? ' · current answer' : ' · earlier answer') + ' · ' + window.mvWhen(value.recorded_at));
@@ -235,7 +256,7 @@
           ' Feedback does not confirm that training completed.' +
           (value.acknowledgement ? ' ' + value.acknowledgement : value.signal_note ? ' ' + value.signal_note : ''));
       }
-      async function check(original) {
+      async function check(original, explicit) {
         if (feedbackBusy) return;
         feedbackBusy=true; lock();
         try {
@@ -244,10 +265,13 @@
           if (original && attempt) {
             if (value.feedback) accepted(value.feedback, true);
             else say(msg, 'No saved receipt for your original feedback was found. Its outcome is still unconfirmed. Nothing was submitted again; your note is kept.');
-          } else { display(value.feedback); say(msg, 'Current saved feedback is shown. This does not establish the outcome of another request.'); }
+          } else {
+            display(value.feedback, explicit);
+            if (explicit && value.feedback) say(msg, 'Current saved feedback is shown. This does not establish the outcome of another request.');
+          }
           binding = value.eligible && value.updated_at === Number(panel.dataset.updatedAt) ? value.revision : null;
-          if (!binding) say(msg, 'The saved answer changed. Your note is kept. Review the current answer before giving feedback.');
-        } catch (error) { if (live()) say(msg, error.message + ' Your note is kept. Nothing was submitted again.'); }
+          if (!binding && (explicit || pendingFeedback || box.open)) say(msg, 'The saved answer changed. Your note is kept. Review the current answer before giving feedback.');
+        } catch (error) { if (live() && (explicit || pendingFeedback || box.open)) say(msg, error.message + ' Your note is kept. Nothing was submitted again.'); }
         finally { feedbackBusy=false; if (live()) lock(); }
       }
       function choose(rating) {
@@ -278,14 +302,18 @@
         finally { feedbackBusy=false; if (live()) lock(); }
       });
       up.addEventListener('click', function () { choose('up'); }); down.addEventListener('click', function () { choose('down'); });
-      review.addEventListener('click', function () { check(false); }); recover.addEventListener('click', function () { check(true); });
+      review.addEventListener('click', function () { check(false, true); }); recover.addEventListener('click', function () { check(true, true); });
+      box.addEventListener('toggle', function () { if (box.open && !binding && !pendingFeedback) check(false, false); });
       cancel.addEventListener('click', function () { form.hidden=true; chosen=null; reasons(null); note.value=''; note.dataset.savedText=''; show(''); });
       panel.querySelector('#feedback-copilot').addEventListener('click', function () {
         document.dispatchEvent(new CustomEvent('lightwork:product-selection', {detail:{kind:'goal',id:Number(goalId)}}));
         var fab=document.getElementById('mv-copilot-fab'); if (fab) fab.click();
       });
-      lock(); check(false);
-      if (pendingFeedback) say(msg, 'A feedback response was interrupted. Check your original feedback before saving again.');
+      lock(); check(false, false);
+      if (pendingFeedback) {
+        if (box.tagName === 'DETAILS') box.open = true;
+        say(msg, 'A feedback response was interrupted. Check your original feedback before saving again.');
+      }
     })();
 
     // One source and one handler for current-answer actions, including a live refresh.
@@ -332,10 +360,12 @@
       var textEl = panel.querySelector("#" + 'edit-text');
       var saveBtn = panel.querySelector("#" + 'edit-save');
       var editMsg = panel.querySelector("#" + 'edit-msg');
+      var finalFile = panel.querySelector('#answer-final-file');
       var goalId = Number(panel.dataset.goal);
       toggle.addEventListener('click', function () {
         box.style.display = box.style.display === 'none' ? 'block' : 'none';
         if (box.style.display === 'block') textEl.focus();
+        else toggle.focus();
       });
       var reviewedAt = Number(panel.dataset.updatedAt);
       var pendingEdit = null;
@@ -343,10 +373,15 @@
       textEl.dataset.savedText = savedText;
       saveBtn.addEventListener('click', async function () {
         if (saveBtn.disabled) return;
-        if (!pendingEdit || pendingEdit.text !== textEl.value || pendingEdit.expected_updated_at !== reviewedAt) {
+        var choice = finalFile && finalFile.value !== '' ? Number(finalFile.value) : undefined;
+        if (!pendingEdit || pendingEdit.text !== textEl.value || pendingEdit.expected_updated_at !== reviewedAt ||
+            pendingEdit.final_attachment_id !== choice) {
           pendingEdit = {text: textEl.value, expected_updated_at: reviewedAt, operation_id: (window.mvNewId ? window.mvNewId() : crypto.randomUUID())};
+          if (choice !== undefined) pendingEdit.final_attachment_id = choice;
         }
+        var fileChanged = choice !== undefined;
         saveBtn.disabled = true; textEl.readOnly = true;
+        if (finalFile) finalFile.disabled = true;
         editMsg.style.color = 'var(--muted)'; say(editMsg, 'Saving.');
         try {
           var response = await fetch('/api/v1/goals/' + goalId + '/deliverable/edit', {
@@ -370,12 +405,17 @@
           }
           if (!response.ok || !receipt.revision) throw response;
           reviewedAt = receipt.revision; savedText = textEl.value; textEl.dataset.savedText = savedText; pendingEdit = null;
+          if (finalFile) finalFile.value = '';
           setTimeout(function () { window.mvRefreshAnswerPanel(); }, 0);
-          say(editMsg, 'Revision saved. Previous versions are kept; any earlier approval was cleared. Learning is a separate, policy-governed process.');
+          say(editMsg, fileChanged ? 'Revision and file selection saved.' : 'Revision saved. Previous versions are kept; any earlier approval was cleared. Learning is a separate, policy-governed process.');
         } catch (failure) {
           editMsg.style.color = 'var(--danger)';
           say(editMsg, '{error} Your draft is kept. Retry uses the same save reference.', {error:cgErr(failure, 'save your edit')});
-        } finally { saveBtn.disabled = false; textEl.readOnly = false; }
+        } finally {
+          var canEdit = panel.dataset.operate !== '0';
+          saveBtn.disabled = !canEdit; textEl.readOnly = !canEdit;
+          if (finalFile) finalFile.disabled = !canEdit;
+        }
       });
     })();
 
@@ -473,16 +513,36 @@
         say(message, 'The saved result changed. Your unsaved edit or review note is kept. Refresh when you are ready to review the current version.');
         // A superseded result cannot be signed off through stale controls.
         panel.querySelectorAll('#signoff-approve,#signoff-reject,#feedback-up,#feedback-down,#feedback-save').forEach(function (node) { node.disabled = true; });
-        if (next.dataset.operate !== '1') panel.querySelectorAll('button,input,textarea').forEach(function (node) { node.disabled = true; });
+        panel.querySelectorAll('#download-result,#download-word-result').forEach(function (node) {
+          node.removeAttribute('href'); node.setAttribute('aria-disabled', 'true');
+        });
+        if (next.dataset.operate !== '1') {
+          panel.dataset.operate = '0';
+          panel.querySelectorAll('button,input,select,textarea').forEach(function (node) { node.disabled = true; });
+        }
         return;
       }
-      var focused = document.activeElement, inside = panel.contains(focused), focusId = inside ? focused.id : '';
+      var focused = document.activeElement, inside = panel.contains(focused);
+      var focusId = inside ? (focused.closest('#edit-box') ? 'edit-toggle' : focused.id) : '';
+      var focusedSignoff = inside && focused.closest('#signoff');
+      var disclosures = new Map(Array.from(panel.querySelectorAll('details[data-answer-disclosure]'), function (details) {
+        return [details.dataset.answerDisclosure, details.open];
+      }));
+      var focusedDisclosure = inside && focused.matches('summary') ? focused.parentElement.dataset.answerDisclosure : '';
       var scroller = document.getElementById('cs-scroll'), scrollTop = scroller ? scroller.scrollTop : 0;
       document.dispatchEvent(new CustomEvent('lightwork:answer-panel-before-update'));
       panel.replaceWith(next); panel = next;
-      bind(panel); if (window.lwMarkdown) window.lwMarkdown.upgrade(panel);
+      bind(panel);
+      var replacementSummary = null;
+      panel.querySelectorAll('details[data-answer-disclosure]').forEach(function (details) {
+        var key = details.dataset.answerDisclosure;
+        if (disclosures.has(key)) details.open = disclosures.get(key);
+        if (key === focusedDisclosure) replacementSummary = details.querySelector('summary');
+      });
+      renderAnswer();
       document.dispatchEvent(new CustomEvent('lightwork:answer-panel-updated', {detail:{goalId:goalId, version:panel.dataset.version}}));
-      if (inside) { var target = focusId && panel.querySelector('#' + CSS.escape(focusId));
+      if (inside) { var target = (focusId && panel.querySelector('#' + CSS.escape(focusId))) ||
+          replacementSummary || (focusedSignoff && panel.querySelector('#signoff'));
         if (target && !target.disabled) target.focus({preventScroll:true}); }
       if (scroller) scroller.scrollTop = scrollTop;
       retry.hidden = true; say(message, 'Saved result and controls updated.');
@@ -516,7 +576,19 @@
   document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(false); });
   window.addEventListener('focus', function () { refresh(false); });
   window.addEventListener('beforeunload', function (event) { if (!denied && dirty()) { event.preventDefault(); event.returnValue = ''; } });
-  var interval = setInterval(function () { if (['done','blocked','failed','cancelled'].includes(lastStatus)) refresh(false); }, 30000);
-  window.addEventListener('pagehide', function () { generation++; if (inFlight) inFlight.abort(); clearInterval(interval); });
+  var interval;
+  function startWatchdog() {
+    clearInterval(interval);
+    interval = setInterval(function () { if (['done','blocked','failed','cancelled'].includes(lastStatus)) refresh(false); }, 30000);
+  }
+  startWatchdog();
+  window.addEventListener('pagehide', function () {
+    generation++; if (inFlight) inFlight.abort();
+    inFlight = null; clearInterval(interval);
+  });
+  window.addEventListener('pageshow', function (event) {
+    if (event.persisted) { startWatchdog(); refresh(false); }
+  });
+  renderAnswer();
   bind(panel); refresh(false);
 }());

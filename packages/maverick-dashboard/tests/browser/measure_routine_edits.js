@@ -44,7 +44,10 @@ const EDITS = [
     prepare: async page => { await page.locator('#digest-form input[name="digest_enabled"]').click(); },
     restored: page => page.locator('#digest-form input[name="digest_enabled"]').count().then(n => n > 0)},
   {name: 'change notification preferences', path: '/notifications', control: '#notification-preferences [type="submit"]',
-    prepare: async page => { await page.locator('#notification-preferences input[name="quiet_enabled"]').click(); }},
+    prepare: async page => {
+      await page.locator('#notification-preferences-panel > summary').click();
+      await page.locator('#notification-preferences input[name="quiet_enabled"]').click();
+    }},
   {name: 'pin a page to the sidebar', path: '/goals', control: 'main button:has-text("Pin to sidebar")',
     state: page => page.locator('#page-pin-toggle').getAttribute('aria-pressed')},
   // The form's first submit button is Preview, which only reads.

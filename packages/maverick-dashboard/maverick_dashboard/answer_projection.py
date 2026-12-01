@@ -40,6 +40,10 @@ def version_for(goal, contract, signoff, artifacts, handoff_closed=None):
     return hashlib.sha256((version + json.dumps(handoff_closed, sort_keys=True)).encode()).hexdigest()
 
 
+def has_saved_answer(result: str | None) -> bool:
+    return bool(result and result.strip() not in ("", "(no answer)"))
+
+
 def _policy_removed(goal) -> bool:
     """The task's specialist (and so its result policy) no longer exists.
 
@@ -151,9 +155,10 @@ def projection(request, world, goal_id: int) -> dict:
                    (caller_principal(request) or "") == (fresh.owner or ""),
                    conversation_context=context_for(request), voice_only=_voice_only_mode(),
                    stop=stop,
+                   saved_answer_available=has_saved_answer(fresh.result),
                    can_download_chat_answer=can_download, chat_answer_download_note=download_note,
                    chat_answer_text=_chat_answer_text(fresh),
-                   **_task_files_context(world, fresh),
+                   **_task_files_context(world, fresh, request),
                    **answer_facts(world, fresh, frozenset(_withheld_event_markers()), request=request))
     validate_current(request, world, context, original_context)
     return context

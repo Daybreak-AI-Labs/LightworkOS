@@ -13,8 +13,18 @@
 {% endif %}
 {% for notice in service_notices or [] %}
 <div class="service-banner service-banner--{{ notice.level }}" id="service-status-banner-{{ notice.kind }}" role="status" data-service-level="{{ notice.level }}">
+  {% set can_review = notice.link and can_open_page is defined and can_open_page(notice.link.href) %}
+  {% if notice.kind == 'connector' %}
+  <details class="service-banner__disclosure">
+    <summary><strong>{{ notice.title }}</strong></summary>
+    <p>{{ notice.tasks }}</p>
+    <p>{{ notice.when }} {{ notice.alternative }}</p>
+  </details>
+  {% if can_review %}<a class="service-banner__review" href="{{ notice.link.href }}">{{ notice.link.label }}</a>{% endif %}
+  {% else %}
   <p class="service-banner__title"><strong>{{ notice.title }}</strong></p>
   <p>{{ notice.tasks }}</p>
-  <p>{{ notice.when }} {{ notice.alternative }}{% if notice.link and can_open_page is defined and can_open_page(notice.link.href) %} <a href="{{ notice.link.href }}">{{ notice.link.label }}</a>{% endif %}</p>
+  <p>{{ notice.when }} {{ notice.alternative }}{% if can_review %} <a href="{{ notice.link.href }}">{{ notice.link.label }}</a>{% endif %}</p>
+  {% endif %}
 </div>
 {% endfor %}

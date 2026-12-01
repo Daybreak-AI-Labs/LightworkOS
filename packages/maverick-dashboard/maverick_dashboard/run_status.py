@@ -43,6 +43,12 @@ def status_label(status: str | None, stop_kind: str | None = None) -> str:
         return "Can't start"
     if value == "blocked" and stop_kind in STOPPED_KINDS:
         return "Stopped"
+    if value == "blocked" and stop_kind == "decision_waiting":
+        return "Waiting for your decision"
+    if value == "blocked" and stop_kind == "question_waiting":
+        return "Waiting for your answer"
+    if value in {"pending", "active", "running", "in_progress"} and stop_kind == "approval_waiting":
+        return "Waiting for approval"
     return LABELS.get(value, "")
 
 

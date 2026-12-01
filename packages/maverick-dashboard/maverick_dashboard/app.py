@@ -11705,6 +11705,7 @@ def _chat_page_now(request: Request, compose_form: bool) -> HTMLResponse:
             "specialist_work_notice": SPECIALIST_NOTICE,
             "requested_specialist": requested_specialist,
             "submission_key": secrets.token_urlsafe(24),
+            "conversation_context": _conversation_context(request),
             # One truth: a missing, blocked or failed AI service disables the
             # composer; a saved-but-untested key still lets work start.
             "model_route_ready": workspace["verdict"] != "not_ready",
@@ -13644,11 +13645,12 @@ def _goal_deliverable(g, *, strict: bool = False):
 
 def _require_chat_answer_download(w, goal) -> None:
     """Apply the persisted deliverable release policy to a saved-answer export."""
+    from .answer_projection import has_saved_answer
     from .deliverable_policy import goal_gate as _goal_gate
 
     if goal.status in ("blocked", "failed"):
         raise HTTPException(status_code=409, detail="this task stopped before producing an answer to download")
-    if not goal.result:
+    if not has_saved_answer(goal.result):
         raise HTTPException(status_code=409, detail="this task has no answer to download yet")
     gate = _goal_gate(goal.domain)
     if gate is not None:
@@ -13683,11 +13685,12 @@ def _chat_answer_text(goal) -> str:
 
 
 def _historical_chat_answer_text(w, goal, turn) -> str:
+    from .answer_projection import has_saved_answer
     from .deliverable_policy import goal_gate as _goal_gate
 
     if goal.status in ("blocked", "failed"):
         raise HTTPException(status_code=409, detail="this task stopped before producing an answer to download")
-    if not turn.content:
+    if not has_saved_answer(turn.content):
         raise HTTPException(status_code=409, detail="this message has no answer to download")
     if _goal_gate(goal.domain) is None:
         return turn.content
@@ -13803,7 +13806,7 @@ def _chat_goal_page(request: Request, goal_id: int) -> HTMLResponse:
 
     from ._event_stream import TERMINAL_RUN_STATUSES
     from .answer_checks import answer_facts
-    from .answer_projection import validate_current, version_for
+    from .answer_projection import has_saved_answer, validate_current, version_for
     from .answer_run_details import read as read_run_details
 
     try:
@@ -13818,9 +13821,17 @@ def _chat_goal_page(request: Request, goal_id: int) -> HTMLResponse:
     stop = stop_payload(g.status, g.result, include_technical=show_technical)
 
     thread_turns = _thread_turns(w, g) if can_access_goal_principal(caller_principal(request), g) else []
-    from .chat_stop_visibility import stop_notes
+    from .chat_stop_visibility import public_turns, stop_notes
 
     thread_stop_notes = stop_notes(w, thread_turns)
+    selected_history_turn = None
+    turn_parameter = request.query_params.get("turn", "")
+    if (can_access_goal_principal(caller_principal(request), g)
+            and turn_parameter.isascii() and turn_parameter.isdecimal() and len(turn_parameter) <= 18):
+        selected_turn_id = int(turn_parameter)
+        if selected_turn_id > 0 and all(turn.id != selected_turn_id for turn in thread_turns):
+            selected = ChatThreads(w).selected_turns(g.id, turn_id=selected_turn_id)
+            selected_history_turn = next(iter(public_turns(w, selected)), None)
     thread_questions = {}
     for earlier_id in {turn.goal_id for turn in thread_turns}:
         earlier = w.get_goal(earlier_id)
@@ -13839,9 +13850,10 @@ def _chat_goal_page(request: Request, goal_id: int) -> HTMLResponse:
 
     context = {
             "goal": g,
+            "saved_answer_available": has_saved_answer(g.result),
             "can_download_chat_answer": can_download_answer,
             "chat_answer_download_note": download_note,
-            **_task_files_context(w, g),
+            **_task_files_context(w, g, request),
             "chat_answer_text": _chat_answer_text(g),
             "answered_questions": [q for q in w.all_questions(goal_id) if q.answer is not None],
             "can_operate": not handed_off and has_permission(request, "operate") and (caller_principal(request) or "") == (g.owner or ""),
@@ -13861,6 +13873,7 @@ def _chat_goal_page(request: Request, goal_id: int) -> HTMLResponse:
             "conversation_context": _conversation_context(request),
             "latest_chat_goal_id": ChatThreads(w).latest(g.id),
             "thread_turns": thread_turns,
+            "selected_history_turn": selected_history_turn,
             "web_conversation": _is_web_conversation(w, g.id),
             "thread_stop_notes": thread_stop_notes,
             "thread_downloads": _chat_history_download_states(request, w, thread_turns),
@@ -13934,15 +13947,16 @@ def download_chat_answer(request: Request, goal_id: int, turn_id: int | None = N
             "X-Content-Type-Options": "nosniff",
         },
     )
-def _task_files_context(w, goal) -> dict:
+def _task_files_context(w, goal, request: Request) -> dict:
     from .schedule_proposals_view import context as proposals_context
     from .task_files_view import context as task_files_context
 
-    return {**task_files_context(w, goal), **proposals_context(w, goal)}
+    return {**task_files_context(w, goal, request_url=str(request.url)), **proposals_context(w, goal)}
 
 
 @app.get("/chat/goal/{goal_id}/task-files/{number}")
-def download_task_file(request: Request, goal_id: int, number: int) -> Response:
+def download_task_file(request: Request, goal_id: int, number: int,
+                       revision: int | None = Query(None, ge=1)) -> Response:
     """One file this task saved, exactly as it saved it, with the same goal
     access check as the task page and the answer's release rule."""
     from maverick.task_files import TaskFileUnavailable, read_for_download
@@ -13958,7 +13972,16 @@ def download_task_file(request: Request, goal_id: int, number: int) -> Response:
     try:
         if not released:
             raise TaskFileUnavailable(note)
-        found, data = read_for_download(w, goal_id, number)
+        found, data = read_for_download(w, goal_id, number, completed_at=goal.completed_at, revision=revision)
+        current = w.get_goal(goal_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="no such goal")
+        assert_goal_access(request, current)
+        if (current.updated_at, current.completed_at) != (goal.updated_at, goal.completed_at):
+            raise TaskFileUnavailable("This task changed. Open it again before downloading the file.")
+        released, note = release_state(w, current)
+        if not released:
+            raise TaskFileUnavailable(note)
     except TaskFileUnavailable as exc:
         back = {"href": f"/chat/goal/{goal_id}", "label": "Back to the task"}
         if not _wants_html(request):
@@ -14684,6 +14707,7 @@ async def shell_copilot_js() -> FileResponse:
 @app.get("/static/lightwork-answer-panel.js")
 @app.get("/static/lightwork-approval-history.js")
 @app.get("/static/lightwork-chat-drafts.js")
+@app.get("/static/lightwork-chat-input.js")
 @app.get("/static/lightwork-conversation-inbox.js")
 @app.get("/static/lightwork-conversation-organization.js")
 @app.get("/static/lightwork-deliverable-bundles.js")

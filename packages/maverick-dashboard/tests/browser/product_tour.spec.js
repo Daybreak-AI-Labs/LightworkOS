@@ -35,8 +35,15 @@ test('every page tour step shows a control that is on the page',async({browser},
     await expect(page.locator('#cx-list')).toBeAttached();
     for(const destination of ['/start','/chat','/goals','/connections','/automations','/learned']){
       await page.goto(origin+destination);
-      const open=page.locator('.lw-tour-offer button').filter({hasText:/^(Take a quick tour|Continue tour)$/});
-      await expect(open,`${destination}: tour offer`).toBeVisible();await open.click();
+      await expect(page.locator('.lw-tour-offer')).toHaveCount(0);
+      const openTour=async()=>{
+        const more=page.locator('#shell-more');
+        if(!await more.evaluate(el=>el.open)) await more.locator(':scope > summary').click();
+        const help=page.locator('#help-menu');
+        if(!await help.evaluate(el=>el.open)) await help.locator(':scope > summary').click();
+        await help.getByRole('button',{name:'Take a quick tour'}).click();
+      };
+      await openTour();
       const dialog=page.locator('dialog.lw-tour[open]'),eyebrow=dialog.locator('.lw-tour__eyebrow');
       await expect(eyebrow).toContainText(/Step 1 of \d+/);
       const total=Number((await eyebrow.innerText()).match(/of (\d+)/)[1]);
@@ -49,7 +56,7 @@ test('every page tour step shows a control that is on the page',async({browser},
         await expect(dialog,`${destination}: ${title}`).toHaveCount(0);
         await expect(page.locator('.lw-tour-target'),`${destination}: ${title}`).toBeVisible();
         walked.push(`${destination}: ${title}`);
-        await page.locator('.lw-tour-offer button').filter({hasText:'Continue tour'}).click();
+        await openTour();
         await expect(eyebrow).toContainText(`Step ${step} of ${total}`);
         await dialog.getByRole('button',{name:step<total?'Next':'Finish tour'}).click();
       }

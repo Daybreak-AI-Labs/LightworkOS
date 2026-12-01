@@ -112,9 +112,9 @@ test("Privacy: the record tabs and the estate tabs each switch only their own pa
 
 // ---- Tasks: the status filter over the task list --------------------------
 const goals = read("templates/goals.html");
-const goalsScript = goals.slice(goals.indexOf("<script>") + 8, goals.indexOf("</script>"));
+const goalsScript = goals.match(/<script>([\s\S]*?)<\/script>/)[1];
 test("Tasks: arrow keys choose a filter, show only its rows and keep it in the address", () => {
-  const items = [["all", "All", ""], ["running", "Running", "running active pending"], ["waiting", "Waiting for you", "blocked awaiting_approval"],
+  const items = [["all", "All", ""], ["running", "In progress", "running active in_progress pending"], ["waiting", "Waiting for you", "blocked awaiting_approval"],
     ["failed", "Failed", "failed"], ["done", "Done", "done"]];
   const html = '<input id="run-search-q">' + panelTabs("Show tasks", items, "all", { id: "g-filter", data: "g-filter", controls: "run-list" }) +
     '<div class="g-list" id="run-list" role="tabpanel" aria-labelledby="g-filter-tab-all"><div class="g-row" data-status="done"></div><div class="g-row" data-status="failed"></div><div class="g-row" data-status="blocked"></div></div>' +

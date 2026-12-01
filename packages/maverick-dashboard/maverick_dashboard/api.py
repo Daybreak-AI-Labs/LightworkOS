@@ -5506,6 +5506,7 @@ async def download_goal_attachment(
     request: Request,
     goal_id: int,
     attachment_id: int,
+    revision: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
 ) -> Response:
     """Serve one stored attachment back to the browser (goal-page panel).
 
@@ -5522,6 +5523,8 @@ async def download_goal_attachment(
     match = next((a for a in w.list_attachments(goal_id) if a.id == attachment_id), None)
     if match is None:
         raise HTTPException(status_code=404, detail="no such attachment")
+    if revision is not None and not hmac.compare_digest(match.sha256, revision):
+        raise HTTPException(status_code=409, detail="This saved file revision is unavailable.")
     from pathlib import Path as _Path
 
     path = _Path(match.path)
@@ -5531,15 +5534,16 @@ async def download_goal_attachment(
 
         fetched = await run_in_threadpool(s3_fetch, goal_id, path.name)
         if fetched is None:
-            raise HTTPException(status_code=410, detail="attachment bytes not on this host")
+            raise HTTPException(status_code=410, detail="This attachment is no longer available to download.")
         path = fetched
     from maverick.attachments import is_sealed_file, read_bytes
     headers = {
         "Content-Disposition": _attachment_content_disposition(match.filename),
         "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
     }
     media_type = match.mime or "application/octet-stream"
-    if not await run_in_threadpool(is_sealed_file, path):
+    if revision is None and not await run_in_threadpool(is_sealed_file, path):
         return FileResponse(path, media_type=media_type, headers=headers)
     from .decrypt_budget import BUDGET, DecryptBusy
 
@@ -5548,6 +5552,10 @@ async def download_goal_attachment(
         # released, so a sealed attachment is decrypted in full, never
         # streamed; a shared budget bounds how many are held at once.
         with BUDGET.reserve(2 * path.stat().st_size):
+            if revision is not None:
+                from maverick.attachments import read_recorded_bytes
+
+                return read_recorded_bytes(path, size=match.size_bytes, sha256=revision)
             return read_bytes(path)
 
     try:
@@ -5558,7 +5566,13 @@ async def download_goal_attachment(
             detail="Several large files are being prepared right now. Try again in a minute.",
         ) from exc
     except Exception as exc:
-        raise HTTPException(status_code=409, detail="attachment could not be opened here") from exc
+        detail = "This saved file revision is unavailable." if revision is not None else "attachment could not be opened here"
+        raise HTTPException(status_code=409, detail=detail) from exc
+    if revision is not None:
+        current = w.get_goal(goal_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="no such goal")
+        assert_goal_access(request, current)
     return Response(content=content, media_type=media_type, headers=headers)
 
 
@@ -8733,10 +8747,16 @@ def edit_deliverable(request: Request, goal_id: int, payload: DeliverableEditIn)
     assert_goal_access(request, g)
     from maverick.goal_mutations import GoalMutationConflict, edit_result
 
+    if payload.final_attachment_id is not None:
+        from .deliverable_policy import goal_gate
+
+        if goal_gate(g.domain) is not None:
+            raise HTTPException(status_code=409, detail="This task uses a separate review process for its files.")
     revised = payload.text or ""
     try:
         receipt = edit_result(w, goal_id, text=revised, expected_updated_at=payload.expected_updated_at,
-                              operation_id=payload.operation_id, actor=caller_principal(request) or "local administrator")
+                              operation_id=payload.operation_id, actor=caller_principal(request) or "local administrator",
+                              final_attachment_id=payload.final_attachment_id)
     except GoalMutationConflict as exc:
         current = w.get_goal(goal_id)
         raise HTTPException(status_code=409, detail={"message": str(exc),

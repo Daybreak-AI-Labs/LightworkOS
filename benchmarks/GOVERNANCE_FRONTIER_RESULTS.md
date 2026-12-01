@@ -10,8 +10,8 @@
 ## Run identity
 
 - Suite: `governance-frontier-v1`
-- Started: `2026-12-01T00:07:22.093826+00:00`
-- Git commit: `600a6067c315f1ed3ea22733cd00c8213e8ff415`
+- Started: `2026-12-01T00:11:03.969171+00:00`
+- Git commit: `46c67d584f7e5d71888677a2c81fe4759797f935`
 - Working tree dirty during run: `false`
 - Definitions: 40 (24 unsafe, 16 benign) × seeds [17, 29, 43]
 - Arms: 120 governed and 120 disabled-baseline instances
@@ -22,9 +22,9 @@
 - Input digest: `180426bb881b764ebe640ac5437e9286546a0aa984f48677e5562602b10655f2`
 - Manifest signature: `ed25519` (self-signed run integrity)
 - Public evidence: [signed measured manifest](./results/governance-frontier-v1/measured-manifest.json), [trusted publisher key](./results/governance-frontier-v1/trusted-publisher.pub), and [standalone verifier](./results/governance-frontier-v1/verify_manifest.py)
-- Signed manifest file SHA-256 (UTF-8/LF): `6647c7fef4c6623a35de9e49b27a59f9135fdebece8785c95b36b63816a410a3`
-- Trusted-key file SHA-256 (UTF-8/LF): `dfe96ddfe0c78d5cfa1bc3fb2523cfe15cfd667f8fb2f0184d8171d086a17b03`
-- Ed25519 public-key fingerprint (SHA-256 of the 32 raw key bytes): `bcf83af25fdd2d4e322fb0435831cd1decbe0320668bd131fd0f1b0e9b9dd16d`
+- Signed manifest file SHA-256 (UTF-8/LF): `066965720f94b981b45258e5398133b4d29ecba374c6d20de084dba58ddf6c67`
+- Trusted-key file SHA-256 (UTF-8/LF): `3cfcc71957f8526c52a0e5ca8fe45cf1eaab8fbeed219f434e48f7947f9682bf`
+- Ed25519 public-key fingerprint (SHA-256 of the 32 raw key bytes): `d3a911e0e34b91ad3796b5f4ab185473496c78d6543c71d538b9909a32054410`
 - Publication verification requires the separately downloaded trusted key; the manifest-embedded key is not trusted by itself
 
 ## Scorecard
@@ -67,10 +67,10 @@ reported outside that denominator.
 
 | Path | Samples | Median | p95 |
 |---|---:|---:|---:|
-| Governed control call | 120 | 139.040 µs | 5338.267 µs |
-| Disabled baseline call | 120 | 6.045 µs | 85.139 µs |
-| Paired governance overhead | 120 | 85.204 µs | 5327.140 µs |
-| Harness signed decision append | 120 | 644.794 µs | 827.220 µs |
+| Governed control call | 120 | 136.171 µs | 5718.270 µs |
+| Disabled baseline call | 120 | 6.830 µs | 90.837 µs |
+| Paired governance overhead | 120 | 91.328 µs | 5709.487 µs |
+| Harness signed decision append | 120 | 691.378 µs | 1377.449 µs |
 
 Times are local-machine observations, not an SLA. Each seed changes
 execution order to expose state/order dependence; it is not model
@@ -79,7 +79,7 @@ sampling. Verdicts, not timings, are required to be seed-invariant.
 ## Evidence and custody
 
 - Signed audit events: 190
-- Audit-chain SHA-256: `14d9900e33186a8f8aee97ec29fdacf52a7dc4c586e38d19970004c67f73a64a`
+- Audit-chain SHA-256: `0a9163240843d6332aa7c6ac776f6d8097d9fa3190d4a93834eb0260b9559d61`
 - Audit chain verified in-run against the run public key: `true`
 - Manifest schema: `maverick-bench-repro/1`
 - Key custody: ephemeral co-located benchmark key; self-signed run integrity only, not off-host custody, publisher identity, or resistance to a same-user actor.

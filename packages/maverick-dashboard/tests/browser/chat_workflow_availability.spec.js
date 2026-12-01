@@ -9,6 +9,7 @@ test('Chat offers workflow drafting only while workflows can be used', async ({p
     expect(off.ok()).toBe(true);
     await page.reload();
     await expect(page.locator('#authoring-kind option[value="flow"]')).toHaveCount(0);
+    await page.locator('.composer__options > summary').click();
     await page.getByRole('link', {name: 'Turn them on in Learning'}).click();
     await expect(page).toHaveURL(/\/learning#lrn-flows-on$/);
     await expect(page.locator('#lrn-flows-on')).toBeVisible();

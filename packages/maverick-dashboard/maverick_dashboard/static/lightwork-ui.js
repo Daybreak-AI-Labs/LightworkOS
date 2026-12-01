@@ -1303,6 +1303,65 @@
       if (!form || !errBox) return;
       const btn = form.querySelector('button[type="submit"]');
       let authoringPending = false, startPending = false, unlockStart = null;
+      const receiptButton = document.getElementById('start-receipt-check');
+      const receipts = receiptButton && window.mvChatReceipts
+        ? window.mvChatReceipts(form, form.dataset.receiptContext) : null;
+      let checkingStart = false, checkedStart = false;
+      function receiptMessage(message, showCheck) {
+        if (window.LightworkI18n) window.LightworkI18n.set(errBox, message);
+        else errBox.textContent = message;
+        errBox.style.display = 'block';
+        receiptButton.hidden = !showCheck;
+      }
+      function savedStartLink(path, accepted) {
+        receiptMessage(accepted ? 'The earlier task was sent. Your current draft is kept here.'
+          : 'The earlier request was saved as a draft. Open it to review or retry the same message.', !accepted);
+        const link = document.createElement('a');
+        link.href = path;
+        if (window.LightworkI18n) window.LightworkI18n.set(link, 'Open the saved task');
+        else link.textContent = 'Open the saved task';
+        errBox.append(' ', link);
+        if (accepted) {
+          receipts.clear();
+          receipts.rotate();
+        }
+      }
+      async function checkStartReceipt() {
+        if (!receipts.pending() || checkingStart || startPending) return;
+        const draft = new FormData(form);
+        const unchanged = receipts.snapshot(draft);
+        checkingStart = true;
+        receiptButton.disabled = true;
+        try {
+          const receipt = await receipts.reconcile();
+          checkedStart = true;
+          if (!receipt) {
+            receiptMessage('The send is still unconfirmed. Check again or retry the same message.', true);
+            return;
+          }
+          const path = '/chat/goal/' + receipt.goal.id + '#current-request';
+          if (receipt.state === 'accepted' && unchanged() && await receipts.match(draft) && unchanged()) {
+            if (form.mvRecovery) await form.mvRecovery.clear(unchanged);
+            if (unchanged()) {
+              receipts.clear();
+              receipts.rotate();
+              window.dispatchEvent(new CustomEvent('lightwork:composer-sent', {detail: {form: form, recoveryCleared: true}}));
+              window.location.href = path;
+              return;
+            }
+          }
+          savedStartLink(path, receipt.state === 'accepted');
+        } catch (_) {
+          receiptMessage('Could not check the send. Your message and files are kept.', true);
+        } finally {
+          receiptButton.disabled = false;
+          checkingStart = false;
+        }
+      }
+      if (receipts) {
+        receiptButton.addEventListener('click', checkStartReceipt);
+        if (receipts.pending()) receiptMessage('Check the earlier send before starting another task.', true);
+      }
       // Back from the task page (a restored page): the form works again.
       window.addEventListener('pageshow', function (event) {
         if (event.persisted && unlockStart) unlockStart();
@@ -1311,10 +1370,14 @@
         ev.preventDefault();
         // One submit makes one task: a second click or Enter while the first
         // is on its way is ignored, not sent again.
-        if (authoringPending || startPending) return;
+        if (authoringPending || startPending || checkingStart) return;
         errBox.style.display = 'none';
         const kindEl = form.querySelector('[name="authoring_kind"]');
         const kind = kindEl ? kindEl.value : 'goal';
+        if (receipts?.pending() && ((!checkedStart && !receipts.pending().fields) || kind !== 'goal')) {
+          await checkStartReceipt();
+          return;
+        }
         const accountSelection=(form.querySelector('[name="connection_references"]')||{}).value||'[]';
         if(kind!=='goal'&&accountSelection!=='[]'){
           var accountNotice='This draft has selected accounts. Run it as a task, or return to Templates to prepare a new reusable draft without private account selections.';
@@ -1383,10 +1446,19 @@
         }
         // Disabling the form below moves focus to the page body. A refused
         // send puts it back where the person was typing (WCAG 2.4.3).
+        const submittedForm = new FormData(form);
+        const retryingStart = !!receipts?.pending();
+        if (retryingStart) {
+          const unchanged = receipts.snapshot(submittedForm);
+          if (!await receipts.match(submittedForm) || !unchanged() || startPending || checkingStart) {
+            receiptMessage('Check the earlier send before sending a different message. Your draft is kept.', true);
+            return;
+          }
+        }
         const typing = form.contains(document.activeElement) ? document.activeElement : form.querySelector('[name="title"]');
+        const draftUnchanged = receipts?.watchEdits();
         if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
         startPending = true;
-        const submittedForm = new FormData(form);
         const submittedControls = Array.from(form.querySelectorAll('input,textarea,select')).map(function (control) {
           const wasDisabled = control.disabled; control.disabled = true; return [control,wasDisabled];
         });
@@ -1396,16 +1468,29 @@
           if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
         };
         try {
+          if (receipts) await receipts.start(submittedForm);
           const resp = await fetch(form.action, { method: 'POST', body: submittedForm });
           // The server answers a started task with a redirect to its page. If
           // that page was still being set up (a retryable 409 or 503), the
           // task did start: open it, never "Could not start" and a second try.
-          if (resp.redirected && new URL(resp.url).pathname.startsWith('/chat/goal/') &&
+          const target = resp.redirected ? new URL(resp.url, window.location.origin) : null;
+          if (target && target.origin === window.location.origin && /^\/chat\/goal\/\d+$/.test(target.pathname) &&
               (resp.ok || resp.status === 409 || resp.status === 503)) {
-            if (form.mvRecovery) await form.mvRecovery.clear();
+            target.hash = 'current-request';
+            if (form.mvRecovery && (!draftUnchanged || draftUnchanged())) await form.mvRecovery.clear(draftUnchanged);
+            if (draftUnchanged && !draftUnchanged()) {
+              savedStartLink(target.href, true);
+              return;
+            }
+            if (receipts) { receipts.clear(); receipts.rotate(); }
             window.dispatchEvent(new CustomEvent('lightwork:composer-sent', {detail: {form: form, recoveryCleared: true}}));
-            startPending = 'opening'; window.location.href = resp.url; return;
+            startPending = 'opening'; window.location.href = target.href; return;
           }
+          if (receipts && (resp.redirected || resp.ok || resp.status >= 500 || retryingStart)) {
+            receiptMessage('The send could not be confirmed. Your message and files are kept.', true);
+            return;
+          }
+          if (receipts) { receipts.clear(); receiptButton.hidden = true; }
           if (resp.ok && !resp.redirected) {
             if (form.mvRecovery) await form.mvRecovery.clear();
             window.dispatchEvent(new CustomEvent('lightwork:composer-sent', {detail: {form: form, recoveryCleared: true}}));
@@ -1443,8 +1528,11 @@
           }
           errBox.style.display = 'block';
         } catch (e) {
-          errBox.textContent = 'Lightwork is not responding. Check your connection and try again.';
-          errBox.style.display = 'block';
+          if (receipts) receiptMessage('The send could not be confirmed. Your message and files are kept.', true);
+          else {
+            errBox.textContent = 'Lightwork is not responding. Check your connection and try again.';
+            errBox.style.display = 'block';
+          }
         } finally {
           // While the task page opens, the form stays locked.
           if (startPending !== 'opening' && unlockStart) {
@@ -2725,37 +2813,19 @@ window.mvReveal = function (element, options) {
   if (document.readyState === 'complete') whenIdle(); else window.addEventListener('load', whenIdle, {once: true});
 })();
 
-// Phones: the top bar's controls need two 44 px rows (109 px), too much of a
-// small screen to cover while reading. Scrolling down tucks the bar away;
-// scrolling up, the top of the page, a focus inside it or an open menu or
-// drawer shows every control again (lightwork.css: body.topbar-tucked).
 (function () {
   'use strict';
-  var bar = document.querySelector('.topbar');
-  if (!bar || typeof window.matchMedia !== 'function') return;
-  var phone = window.matchMedia('(max-width: 560px)');
-  var body = document.body, last = window.scrollY || 0, queued = false;
-  function tuck(on) { body.classList.toggle('topbar-tucked', on); }
-  function held() {
-    return !phone.matches || body.classList.contains('nav-open') || bar.contains(document.activeElement) ||
-      !!bar.querySelector('[aria-expanded="true"], details[open]');
-  }
-  function update() {
-    queued = false;
-    var y = window.scrollY || 0;
-    if (y <= 0 || held()) { tuck(false); last = y; return; }
-    if (Math.abs(y - last) < 8) return;   // jitter and momentum ends change nothing
-    tuck(y > last);
-    last = y;
-  }
-  window.addEventListener('scroll', function () {
-    if (queued) return;
-    queued = true;
-    (window.requestAnimationFrame || setTimeout)(update);
-  }, {passive: true});
-  bar.addEventListener('focusin', function () { tuck(false); });
-  // Shift+Tab heads back towards the bar: show it before focus arrives, so
-  // the browser does not scroll the page to reach a control out of view.
-  document.addEventListener('keydown', function (event) { if (event.key === 'Tab' && event.shiftKey) tuck(false); }, true);
-  if (typeof phone.addEventListener === 'function') phone.addEventListener('change', function () { if (!phone.matches) tuck(false); });
+  var more = document.getElementById('shell-more');
+  if (!more) return;
+  document.addEventListener('click', function (event) {
+    if (more.open && !more.contains(event.target)) more.open = false;
+  });
+  more.addEventListener('keydown', function (event) {
+    if (event.key !== 'Escape' || !more.open) return;
+    var disclosure = event.target.closest('details[open]') || more;
+    event.preventDefault();
+    event.stopPropagation();
+    disclosure.open = false;
+    disclosure.querySelector('summary').focus();
+  });
 })();
