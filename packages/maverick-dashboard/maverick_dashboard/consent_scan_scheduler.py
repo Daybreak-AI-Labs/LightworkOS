@@ -83,7 +83,7 @@ class InventoryAuthority(Protocol):
         worker_id: str,
         lease_token: str,
         *,
-        expected_revision: int,  # noqa
+        expected_revision: int,  # noqa: V107
     ) -> Mapping[str, Any]: ...
 
     def run_claim(

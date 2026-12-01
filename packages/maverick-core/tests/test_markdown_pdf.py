@@ -139,3 +139,9 @@ def test_text_copies_out_with_its_spaces():
         text = document.pages[0].extract_text()
     assert "Keep it posted by the sink. Costs are shared." in text, text
     assert "Cash deposit" in text, text
+
+
+def test_unicode_arrows_math_and_greek_transliterate_without_question_marks():
+    streams = _streams(pdf_from_markdown("Step A \u2192 Step B: \u0394 \u2265 0, \u03b1 \u2248 0.05, p \u2264 0.01"))
+    assert "->" in streams and "Delta" in streams and ">=" in streams and "~=" in streams and "<=" in streams
+    assert "?" not in streams

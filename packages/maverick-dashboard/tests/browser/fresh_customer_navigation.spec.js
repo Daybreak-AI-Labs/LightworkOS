@@ -75,23 +75,27 @@ test('fresh owner can browse every sidebar destination and sign out at phone wid
         failureText.push({page:destination,phrase:phrase.trim()});
       visited.push(destination);
     }
-    // Common phone widths: the two-row top bar must fit without clipping its
-    // last control (eight 44 px controls), and a narrower phone wraps to three.
-    for(const width of [414,390,376,375,361]){
+    // The compact header stays on one row without clipping any control.
+    for(const width of [414,390,376,375,361,320]){
       await page.setViewportSize({width,height:844});
       await page.goto(origin+'/start');await expect(page.locator('main')).toBeVisible();
       const bar=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,width:document.documentElement.clientWidth,
-        clipped:[...document.querySelectorAll('.topbar a, .topbar button')].filter(node=>{const box=node.getBoundingClientRect();
+        height:document.querySelector('.topbar').getBoundingClientRect().height,
+        clipped:[...document.querySelectorAll('.topbar a, .topbar button, .topbar summary')].filter(node=>{const box=node.getBoundingClientRect();
           return box.width&&box.right>document.documentElement.clientWidth+0.5;}).map(node=>node.getAttribute('aria-label')||node.textContent.trim())}));
       expect(bar.clipped,`top bar at ${width}px`).toEqual([]);
       expect(bar.scroll,`page width at ${width}px`).toBeLessThanOrEqual(bar.width+1);
+      expect(bar.height,`top bar height at ${width}px`).toBeLessThanOrEqual(72);
     }
     await page.setViewportSize({width:320,height:740});
     await page.goto(origin+'/start');await page.waitForLoadState('networkidle');
-    await expect(page.getByRole('link',{name:'Sign out',exact:true})).toBeVisible();
+    const more=page.locator('header #shell-more');
+    await more.locator(':scope > summary').click();
+    const signOut=more.getByRole('link',{name:'Sign out',exact:true});
+    await expect(signOut).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
     await info.attach('fresh-owner-phone',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
-    await page.getByRole('link',{name:'Sign out',exact:true}).click();
+    await signOut.click();
     // Sign-out is a POST behind a confirmation page so a cross-site GET cannot
     // end an existing session. Exercise the complete customer journey.
     await page.getByRole('button',{name:'Sign out',exact:true}).click();

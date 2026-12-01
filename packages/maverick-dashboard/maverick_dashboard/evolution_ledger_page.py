@@ -44,7 +44,7 @@ def create_evolution_ledger_page_router(templates: Jinja2Templates) -> APIRouter
     router = APIRouter(tags=["evolution-ledger-console"])
 
     @router.get(PAGE_PATH, response_class=HTMLResponse, include_in_schema=False)
-    async def console(request: Request) -> HTMLResponse:
+    def console(request: Request) -> HTMLResponse:
         require_permission(request, "audit")
         if any(key not in {"theme", "density", "font", "lang"} for key in request.query_params):
             raise HTTPException(status_code=404, detail="evolution ledger unavailable")

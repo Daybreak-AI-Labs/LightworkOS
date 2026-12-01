@@ -17,19 +17,19 @@
     </p>
   {% endif %}
   {% if rendered.table %}
-    <div class="deliverable__table-wrap">
+    <div class="deliverable__table-wrap" tabindex="0" role="region" aria-label="{{ ut('Scrollable table') }}">
       <table class="deliverable__table">
         <thead>
-          <tr>{% for h in rendered.table.headers %}<th scope="col">{{ h }}</th>{% endfor %}</tr>
+          <tr>{% for h in rendered.table.headers %}<th scope="col" lang="und" dir="auto" data-user-content>{{ h }}</th>{% endfor %}</tr>
         </thead>
         <tbody>
           {% for row in rendered.table.rows %}
-            <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+            <tr>{% for cell in row %}<td lang="und" dir="auto" data-user-content>{{ cell }}</td>{% endfor %}</tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
   {% else %}
-    <div class="deliverable__prose prose" tabindex="0" data-markdown>{{ rendered.prose }}</div>
+    <div class="deliverable__prose prose" tabindex="0" lang="und" dir="auto" data-user-content data-markdown>{{ rendered.prose }}</div>
   {% endif %}
 </div>

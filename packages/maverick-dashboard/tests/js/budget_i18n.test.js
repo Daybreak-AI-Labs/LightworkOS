@@ -108,9 +108,34 @@ test('Arabic budget copy remains an honest English fallback',async()=>{
 
 test('launch-only preview localizes without requiring the full budget page',async()=>{
   const {dom,doc,calls}=page('ja',{launch:true});await settle();
+  assert.equal(calls.length,0);
+  const launch=doc.querySelector('[data-budget-launch]');
+  launch.open=true;
+  launch.dispatchEvent(new dom.window.Event('toggle'));
+  await settle();
   assert.equal(calls.length,1);
   assert.equal(doc.querySelector('[data-budget-summary] a').lang,'ja');
   assert.equal(doc.querySelector('[role=status]').lang,'ja');
+  dom.window.close();
+});
+
+test('a cached closed Budget preview waits for reopening and refreshes then', async () => {
+  const {dom,w,doc,calls} = page('fr', {launch:true});
+  const launch = doc.querySelector('[data-budget-launch]');
+  function toggle(open) {
+    launch.open = open;
+    launch.dispatchEvent(new w.Event('toggle'));
+  }
+  toggle(true);
+  await settle();
+  toggle(false);
+  w.dispatchEvent(new w.PageTransitionEvent('pagehide', {persisted:true}));
+  w.dispatchEvent(new w.PageTransitionEvent('pageshow', {persisted:true}));
+  await settle();
+  assert.equal(calls.length, 1);
+  toggle(true);
+  await settle();
+  assert.equal(calls.length, 2);
   dom.window.close();
 });
 

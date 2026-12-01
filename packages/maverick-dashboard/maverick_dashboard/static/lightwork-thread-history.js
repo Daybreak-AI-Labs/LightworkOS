@@ -13,10 +13,13 @@
     if (seen.has(turn.id)) return;
     seen.add(turn.id);
     var item = document.createElement('article'); item.className = 'msg msg--' + (turn.role === 'user' ? 'user' : 'agent');
+    item.id = 'turn-' + turn.id;
+    item.classList.add('chat-turn-anchor');
+    item.tabIndex = -1;
     if (turn.role === 'assistant') { item.dataset.chatCodeGoal = String(turn.goal_id); item.dataset.chatCodeTurn = String(turn.id); }
     var label = document.createElement('strong'); label.textContent = turn.role === 'user' ? 'You' : 'Lightwork';
     var text = content(document.createElement('div'), turn.content); text.className = 'prose'; text.style.whiteSpace = 'pre-wrap';
-    var link = document.createElement('a'); link.href = '/chat/goal/' + turn.goal_id; link.textContent = 'Open this turn';
+    var link = document.createElement('a'); link.href = '/chat/goal/' + turn.goal_id + '?turn=' + turn.id + '#turn-' + turn.id; link.textContent = 'Open this turn';
     item.append(label, text, link); batch.append(item);
     if (turn.role === 'assistant') {
       var source = document.createElement('textarea'); source.className = 'turn-copy-source'; source.readOnly = true; source.hidden = true;
@@ -71,7 +74,14 @@
     })();
     try { return await pending; } finally { pending = null; }
   }
-  load.addEventListener('click', function () { loadNext().catch(function () { /* The status offers a retry. */ }); });
+  load.addEventListener('click', async function () {
+    var restoreFocus = document.activeElement === load;
+    try { await loadNext(); } catch (_) { /* The status offers a retry. */ }
+    if (!restoreFocus || ![load, document.body].includes(document.activeElement)) return;
+    var target = load.hidden ? host.querySelector('.chat-turn-anchor') || status : load;
+    if (target === status) status.tabIndex = -1;
+    target.focus();
+  });
   window.LightworkThreadHistory = {printConversation: async function (actionStatus) {
     if (printing) return;
     printing = true;

@@ -61,7 +61,16 @@ def hindsight(ctx, before: str, limit: int, all_goals: bool, ledger: bool,
     )
     click.echo(report.summary())
     if ledger:
-        if not _h.write_ledger(report, before_label=chosen):
+        from ..audit import AuditRefused
+
+        try:
+            written = _h.write_ledger(report, before_label=chosen)
+        except AuditRefused as exc:
+            raise click.ClickException(
+                "hindsight recording incomplete because the audit declined the write. "
+                "The local summary may already be saved. Inspect the ledger and audit log before retrying."
+            ) from exc
+        if not written:
             raise click.ClickException(
                 "hindsight recording incomplete; the local summary may already "
                 "be saved. Inspect the ledger and audit log before retrying."

@@ -69,8 +69,17 @@ _BOLD = re.compile(r"\*\*(.+?)\*\*")
 # A backslash before ASCII punctuation is a Markdown escape ("\\$8,400"):
 # the reader sees the character alone.
 _ESCAPED = re.compile(r"\\([!-/:-@\[-`{-~])")
-_READABLE = str.maketrans({"✓": "x", "✔": "x", "☐": "[ ]", "☑": "[x]", " ": " ",
-                           " ": " ", " ": " ", " ": " ", "−": "-"})
+_READABLE = str.maketrans({
+    "\u2713": "x", "\u2714": "x", "\u2717": "x", "\u2718": "x",
+    "\u2610": "[ ]", "\u2611": "[x]",
+    "\u00a0": " ", "\u2002": " ", "\u2003": " ", "\u2009": " ", "\u202f": " ",
+    "\u200b": "", "\ufeff": "", "\u2212": "-",
+    "\u2192": "->", "\u2190": "<-", "\u2194": "<->", "\u21d2": "=>", "\u21d0": "<=",
+    "\u2265": ">=", "\u2264": "<=", "\u2260": "!=", "\u2248": "~=", "\u221e": "inf",
+    "\u25e6": "-", "\u25aa": "-", "\u2605": "*", "\u2606": "*", "\u26a0": "[!]",
+    "\u03b1": "alpha", "\u03b2": "beta", "\u03b3": "gamma", "\u0394": "Delta",
+    "\u03bc": "u", "\u03c0": "pi", "\u03c3": "sigma", "\u03a9": "Ohm",
+})
 
 
 class UnwritablePdf(ValueError):

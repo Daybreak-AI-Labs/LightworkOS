@@ -24,7 +24,7 @@ STEPS = {
         ("request", "Describe the result you need", "Say what you want to achieve, who it is for and anything Lightwork must follow. Your draft stays here while you explore.", "composer-title", "composer-title", "operate"),
         ("files", "Give it the right supporting material", "Attach the documents this task should use. Check the selected files before starting; this tour never uploads a file.", "attach-btn", "attach-btn", "operate"),
         ("format", "Choose what it should create", "Choose an answer, document or other available result. Starting the task is a separate action and uses your workspace's spending limits and approvals.", "authoring-kind", "authoring-kind", "operate"),
-        ("help", "Ask for help where you are", "Copilot understands this page and can open its supported controls. Review an action before confirming it; opening help starts nothing.", "cs-copilot", "cs-copilot", "view")),
+        ("help", "Ask for help where you are", "Copilot understands this page and can open its supported controls. Review an action before confirming it; opening help starts nothing.", "mv-copilot-fab", "mv-copilot-fab", "view")),
     "/goals": (
         ("find", "Find work you already asked for", "Search Tasks by its name or request. Open a task to read its current progress, answer and available actions.", "run-search-q", "run-search-q", "view"),
         ("background", "Keep track of background work", "My background work shows the jobs you can see. Check a retained original when a reply is interrupted instead of starting the same action again.", "goals-background-link", "goals-background-link", "view")),

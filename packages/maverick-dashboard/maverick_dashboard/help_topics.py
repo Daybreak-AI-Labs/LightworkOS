@@ -72,11 +72,12 @@ TOPICS: tuple[Topic, ...] = (
     ), (("chat_goal.html", "Stop task"), ("chat_goal.html", "Try again"))),
     Topic("use-result", "Use a result", "Employee", ("/deliverables",), (
         "Open the finished task.",
-        "Use Copy answer, Download Word document or Download Markdown to take the result with you.",
-        "Ask for a change in the message box; the task keeps its history.",
+        "Download the saved file from Files from this task when one is available.",
+        "Select Copy answer for text, or open More answer actions to export the answer as Word or Markdown.",
+        "Ask for a change in the message box. The task keeps its history.",
         "Results lists every finished result you can see.",
-    ), (("chat_goal.html", "Copy answer"), ("chat_goal.html", "Download Word document"),
-        ("chat_goal.html", "Download Markdown"))),
+    ), (("_chat_answer_panel.html", "Copy answer"), ("_chat_answer_panel.html", "More answer actions"),
+        ("_chat_answer_panel.html", "Files from this task"))),
     Topic("find-task", "Find a past task", "Employee", ("/goals",), (
         "Open Tasks.",
         "Type part of the task's title in Search tasks.",
@@ -85,9 +86,10 @@ TOPICS: tuple[Topic, ...] = (
     Topic("notifications", "Choose which alerts you get", "Employee", ("/notifications",), (
         "Open the bell at the top of any page.",
         "Each alert says why you got it, what it needs and by when. Open it to go straight to the item.",
-        "Use Mute this task or Mute alerts from this agent to quiet one source; Undo puts it back.",
-        "Under the alerts, choose quiet hours and which events alert you, then press Save personal notification preferences.",
-    ), (("personal_notifications.html", "Save personal notification preferences"),)),
+        "Open an alert's Options to mute the task or agent. Use Undo to restore alerts.",
+        "Open Notification preferences to choose quiet hours and events. Select Save personal notification preferences.",
+    ), (("personal_notifications.html", "Notification preferences"),
+        ("personal_notifications.html", "Save personal notification preferences"))),
     Topic("daily-summary", "Get a daily summary", "Approver", ("/me",), (
         "Open My work and go to Your daily summary.",
         "Choose the hour and where it goes, then save.",

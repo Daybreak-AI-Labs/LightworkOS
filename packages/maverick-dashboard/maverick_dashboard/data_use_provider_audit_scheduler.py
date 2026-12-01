@@ -55,7 +55,7 @@ class DataUseProviderAuditSchedulerConfigurationError(
 
 
 class ProviderAuditStore(Protocol):
-    def purge_expired(self, *, cutoff: float, limit: int) -> int: ...  # noqa
+    def purge_expired(self, *, cutoff: float, limit: int) -> int: ...  # noqa: V107
 
 
 class ProviderAuditWorker(Protocol):
@@ -68,7 +68,7 @@ class ProviderAuditWorker(Protocol):
         limit: int,
         lease_seconds: int,
         event_limit: int,
-        backoff_seconds: int,  # noqa
+        backoff_seconds: int,  # noqa: V107
     ): ...
 
 

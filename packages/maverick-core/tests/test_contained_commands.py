@@ -37,18 +37,24 @@ def _closed(tmp_path, ran):
     return box
 
 
-def test_only_a_container_with_its_network_off_counts(tmp_path, settings):
+def test_only_a_non_root_container_with_its_network_off_counts(tmp_path, settings):
     assert cc.closed_container(DockerBackend(workdir=tmp_path / "a"))
     assert not cc.closed_container(DockerBackend(workdir=tmp_path / "b", allow_network=True))
+    assert not cc.closed_container(DockerBackend(workdir=tmp_path / "r", allow_root=True))
     assert not cc.closed_container(LocalBackend(workdir=tmp_path))
+    # Default is off: explicit opt-in is required before skipping shell approval.
+    assert not cc.runs_without_asking(DockerBackend(workdir=tmp_path / "c"))
+    settings("[sandbox]\ncontained_commands_without_approval = true\n")
     assert cc.runs_without_asking(DockerBackend(workdir=tmp_path / "c"))
+    assert not cc.runs_without_asking(DockerBackend(workdir=tmp_path / "r", allow_root=True))
     assert not cc.runs_without_asking(LocalBackend(workdir=tmp_path))
 
 
-def test_the_setting_enterprise_and_explicit_consent_choices_keep_asking(tmp_path, settings, monkeypatch):
+def test_the_setting_enterprise_governance_and_explicit_consent_choices_keep_asking(tmp_path, settings, monkeypatch):
     from maverick.safety.consent import task_consent_mode
 
     box = DockerBackend(workdir=tmp_path / "work")
+    assert not cc.runs_without_asking(box)
     settings("[sandbox]\ncontained_commands_without_approval = false\n")
     assert not cc.runs_without_asking(box)
     settings()
@@ -58,9 +64,11 @@ def test_the_setting_enterprise_and_explicit_consent_choices_keep_asking(tmp_pat
     assert cc.runs_without_asking(box)
     monkeypatch.setattr("maverick.enterprise.enterprise_enabled", lambda: False)
     for mode in ("ask", "auto-deny", "dashboard"):
-        settings(f'[safety]\nconsent_mode = "{mode}"\n')
+        settings(f'[sandbox]\ncontained_commands_without_approval = true\n[safety]\nconsent_mode = "{mode}"\n')
         assert not cc.runs_without_asking(box), mode
-    settings()
+    settings("[sandbox]\ncontained_commands_without_approval = true\n[governance]\nrequire_human_actions = [\"shell\"]\n")
+    assert not cc.runs_without_asking(box)
+    settings("[sandbox]\ncontained_commands_without_approval = true\n")
     monkeypatch.setenv("MAVERICK_CONSENT_MODE", "ask")
     assert not cc.runs_without_asking(box)
     monkeypatch.setenv("MAVERICK_CONSENT_MODE", "auto-approve")
@@ -71,10 +79,11 @@ def test_the_setting_enterprise_and_explicit_consent_choices_keep_asking(tmp_pat
 
 
 def test_the_shell_tool_runs_a_contained_command_at_once_and_audits_it(tmp_path, settings, monkeypatch):
-    # Live: tasks that needed a short script stalled on the Approvals page
-    # although the command would run in a container with no network.
+    # When the operator explicitly opts in to contained_commands_without_approval,
+    # a non-root network-off container runs without prompting and records an audit event.
     from maverick.tools.shell import shell
 
+    settings("[sandbox]\ncontained_commands_without_approval = true\n")
     audited = []
     monkeypatch.setattr("maverick.audit.audit_event", lambda kind, **kw: audited.append((kind, kw)) or True)
 
@@ -94,6 +103,7 @@ def test_a_host_command_still_asks(tmp_path, settings, monkeypatch):
     from maverick.safety import ConsentDenied
     from maverick.tools.shell import shell
 
+    settings("[sandbox]\ncontained_commands_without_approval = true\n")
     asked = []
 
     def deny(*a, **k):

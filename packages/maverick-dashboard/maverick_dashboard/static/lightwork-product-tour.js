@@ -4,18 +4,27 @@
   const PAGES = ['/start', '/chat', '/goals', '/connections', '/automations', '/learned'];
   const page = location.pathname;
   if (!PAGES.includes(page)) return;
-  let current = null, index = 0, dialog = null, offer = null, marked = null, generation = 0, openingFocus = null;
+  let current = null, index = 0, dialog = null, marked = null, generation = 0, openingFocus = null;
   const hex = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
   const node = (tag, text, cls) => { const value = document.createElement(tag); if (text !== undefined) value.textContent = text; if (cls) value.className = cls; return value; };
   function key() { return `lightwork-tour:${current.context}:${page}`; }
   function saved() { try { return JSON.parse(localStorage.getItem(key()) || 'null'); } catch (_) { return null; } }
   function remember(state) { try { localStorage.setItem(key(), JSON.stringify({index, state})); } catch (_) { /* guidance still works without persistence */ } }
   function unmark() { if (marked) marked.classList.remove('lw-tour-target'); marked = null; }
-  function removeOffer() { if (offer) offer.remove(); offer = null; }
-  function restoreFocus() { const target = openingFocus?.isConnected && visible(openingFocus) && !openingFocus.disabled ? openingFocus : offer?.querySelector('button') || document.getElementById('content'); if (target) target.focus({preventScroll:true}); }
-  function pause() { remember('paused'); if (dialog) { dialog.close(); dialog.remove(); dialog = null; } unmark(); notice(true); restoreFocus(); }
-  function stop() { generation += 1; unmark(); removeOffer(); if (dialog) { dialog.close(); dialog.remove(); dialog = null; } current = null; }
-  function say(text) { if (typeof window.mvToast === 'function') window.mvToast(text, {error:true}); else if (offer) { const line = offer.querySelector('p'); if (typeof window.mvStatus === 'function') window.mvStatus(line, text, {error:true}); else line.textContent = text; } }
+  function revealOpener() {
+    if (!openingFocus?.isConnected || openingFocus.disabled) return null;
+    for (let parent = openingFocus.parentElement; parent; parent = parent.parentElement) {
+      if (parent.tagName === 'DETAILS') parent.open = true;
+    }
+    return visible(openingFocus) ? openingFocus : null;
+  }
+  function restoreFocus() {
+    const target = revealOpener() || document.getElementById('content');
+    if (target) target.focus({preventScroll:true});
+  }
+  function pause() { remember('paused'); if (dialog) { dialog.close(); dialog.remove(); dialog = null; } unmark(); restoreFocus(); }
+  function stop() { generation += 1; unmark(); if (dialog) { dialog.close(); dialog.remove(); dialog = null; } current = null; }
+  function say(text) { if (typeof window.mvToast === 'function') window.mvToast(text, {error:true}); }
   async function fresh() {
     const started = ++generation;
     const value = await window.mvFetchJSON(`/api/v1/help/product-tour?page=${encodeURIComponent(page)}`, {cache:'no-store', plainDetail:true});
@@ -31,16 +40,6 @@
     value.addEventListener('click', async () => { value.disabled = true; try { await action(); } catch (error) { say(error.message || 'Guided help could not open. Your work is unchanged.'); } finally { if (value.isConnected) value.disabled = false; } });
     return value;
   }
-  function notice(resume) {
-    removeOffer();
-    offer = node('aside', undefined, 'lw-tour-offer glass-surface'); offer.setAttribute('aria-label', 'A quick product tour');
-    offer.append(node('h2', resume ? 'Your tour is paused' : 'Get to know Lightwork'), node('p', resume ? 'Your draft stays intact. Continue when you are ready.' : 'See where to give work, add supporting material and review results. The tour changes no settings and starts no work.'));
-    const actions = node('div', undefined, 'lw-tour__actions');
-    actions.append(button(resume ? 'Continue tour' : 'Take a quick tour', () => open(), 'btn btn--primary'), button('Not now', () => { remember('paused'); removeOffer(); }));
-    offer.append(actions);
-    const area = document.getElementById('cs-scroll') || document.getElementById('content');
-    if (area) area.prepend(offer);
-  }
   function visible(value) { return value && !value.hidden && value.getClientRects().length > 0 && getComputedStyle(value).visibility !== 'hidden'; }
   async function point() {
     const stepId = current.steps[index]?.id;
@@ -54,14 +53,15 @@
     if (!visible(target)) throw new Error('This control is not available in the current setup. No action was taken.');
     const focus = document.getElementById(step.focus) || target;
     dialog.close(); dialog.remove(); dialog = null; unmark(); marked = target; target.classList.add('lw-tour-target');
-    remember('active'); notice(true);
+    remember('active');
+    if (typeof window.mvToast === 'function') window.mvToast('Open Help to continue the tour.');
     target.scrollIntoView({block:'center'});
     if (visible(focus) && !focus.disabled) { if (!focus.matches('button,input,select,textarea,a,[tabindex]')) focus.setAttribute('tabindex','-1'); focus.focus({preventScroll:true}); }
   }
   function show() {
     if (!current) return;
     if (document.querySelector('dialog[open]') && document.querySelector('dialog[open]') !== dialog) throw new Error('Finish or close your current review first. Your entered details are kept.');
-    removeOffer(); unmark();
+    unmark();
     if (dialog) dialog.remove();
     index = Math.max(0, Math.min(index, current.steps.length - 1));
     const step = current.steps[index];
@@ -96,5 +96,5 @@
     catch (_) { return false; }
   }};
   document.querySelectorAll('[data-product-tour-open]').forEach(control => control.addEventListener('click', () => open().catch(error => say(error.message))));
-  fresh().then(() => { if (page === '/start' && location.hash === '#product-tour') { open().catch(error => say(error.message)); return; } const stored = saved(); if (!stored) { index = 0; notice(false); } else if (stored.state === 'active') { index = stored.index || 0; notice(true); } }).catch(() => { stop(); });
+  if (page === '/start' && location.hash === '#product-tour') open().catch(error => say(error.message));
 })();

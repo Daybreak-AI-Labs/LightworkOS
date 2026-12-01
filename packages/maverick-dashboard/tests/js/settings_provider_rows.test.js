@@ -14,7 +14,7 @@ const pageScript = (() => {
 })();
 
 function header(text) {
-  return `<section class="hero"><div class="hero-statebox" aria-live="polite"><div class="hero-statebox__row"><strong>${text}</strong></div></div></section>`;
+  return `<div id="settings-provider-summary" role="status">${text}</div>`;
 }
 function buttons(configured) {
   if (!configured) return '<div class="settings-row-form provider-row__buttons"></div>';
@@ -79,7 +79,7 @@ test('saving a key updates the row and the header from the server answer', async
   ui.submit(ui.$('form[action="/settings/providers"]'));
   await ui.settle();
   assert.deepEqual(ui.calls, ['/settings/providers']);
-  assert.match(ui.$('.hero-statebox').textContent, /1 set up · 0 connected/);
+  assert.match(ui.$('#settings-provider-summary').textContent, /1 set up · 0 connected/);
   assert.equal(ui.$('#provider-openai .badge').textContent, 'Key saved, not tested yet');
   const status = ui.$('#provider-openai [data-provider-status]').textContent;
   assert.match(status, /Provider keys updated/);
@@ -127,7 +127,7 @@ test('removing a key asks first, then clears the row', async (t) => {
   assert.equal(ui.confirms.length, 1);
   assert.deepEqual(ui.calls, ['/settings/providers', '/settings/providers/clear']);
   assert.equal(ui.$('#provider-openai .badge').textContent, 'Not set up');
-  assert.match(ui.$('.hero-statebox').textContent, /0 set up/);
+  assert.match(ui.$('#settings-provider-summary').textContent, /0 set up/);
   assert.equal(ui.$('form[action="/settings/providers/test"]'), null);
 });
 

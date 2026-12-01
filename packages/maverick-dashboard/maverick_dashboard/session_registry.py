@@ -139,6 +139,8 @@ def _open_store(path: Path) -> sqlite3.Connection:
     # Shared across request threads; every use happens under _LOCK.
     conn = sqlite3.connect(str(path), timeout=5.0, check_same_thread=False)
     try:
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(_SCHEMA)
     except BaseException:
         conn.close()

@@ -48,7 +48,11 @@ test('the alternative review sends and shows the limits the person chose', async
   const review = sent.find(call => call.url.endsWith('/review'));
   assert.equal(review.body.max_dollars, '0.25');
   assert.equal(review.body.max_minutes, '2');
-  assert.match(doc.getElementById('chat-alternative-full-review').textContent, /stops at \$0\.25 or 2 minutes/);
+  const start = doc.getElementById('chat-alternative-start');
+  assert.equal(start.previousElementSibling.id, start.getAttribute('aria-describedby'));
+  assert.match(start.previousElementSibling.textContent, /stops at \$0\.25 or 2 minutes/);
+  doc.getElementById('chat-alternative-close').click();
+  assert.equal(doc.activeElement, doc.querySelector('[data-chat-message-action]'));
 });
 
 test('a refused limit shows the plain reason', async t => {

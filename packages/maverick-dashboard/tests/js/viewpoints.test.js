@@ -32,19 +32,21 @@ const saved = (result) => ({ operation: OPERATION, context: CONTEXT, confirmed: 
 const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
 
 // `routes` answers by path after /api/v1/viewpoints ('' is the current choices).
-async function fixture(routes = {}) {
+async function fixture(routes = {}, initiallyOpen = true, url = 'https://app.example/chat') {
   const dom = new JSDOM('<main>' + panel.replace(/\{\{[^}]*\}\}/g, 'x') + '</main>',
-    { url: 'https://app.example/chat', runScripts: 'outside-only' });
+    { url, runScripts: 'outside-only' });
   const w = shell(dom.window), calls = [];
   w.fetch = async (url, options = {}) => {
     calls.push({ url, options });
     const route = url.replace('/api/v1/viewpoints', '');
     const reply = Object.hasOwn(routes, route) ? routes[route] : { '': current, '/review': review, '/apply': saved(answer),
       ['/requests/' + OPERATION]: saved(answer) }[route];
-    if (reply instanceof Response) return reply;
+    const value = typeof reply === 'function' ? reply(options) : reply;
+    if (value instanceof Response) return value;
     if (reply === undefined) return json({ detail: 'Not found.' }, 404);
-    return json(typeof reply === 'function' ? reply(options) : reply);
+    return json(value);
   };
+  w.document.getElementById('viewpoints').open = initiallyOpen;
   w.eval(script);
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 0)); };
   await settle();
@@ -63,12 +65,33 @@ async function fixture(routes = {}) {
   return { w, calls, settle, submit, el, posts, confirm };
 }
 
+test('refresh retries the original link after current choices could not load', async t => {
+  let reads = 0;
+  const ui = await fixture({
+    '': () => ++reads === 1 ? json({detail:'Temporary failure'}, 503) : current,
+  }, false, 'https://app.example/chat?viewpoints_request=' + OPERATION);
+  t.after(() => ui.w.close());
+  assert.deepEqual(ui.calls.map(call => call.url), ['/api/v1/viewpoints']);
+  ui.el('refresh').click();
+  await ui.settle();
+  assert.deepEqual(ui.calls.map(call => call.url), [
+    '/api/v1/viewpoints', '/api/v1/viewpoints', '/api/v1/viewpoints/requests/' + OPERATION,
+  ]);
+  assert.equal(ui.el('result').hidden, false);
+  assert.deepEqual(ui.posts(), []);
+});
+
 test('the panel is labelled and nothing runs until the person asks', async t => {
   assert.match(panel, /<label for="vp-question">/);
   assert.match(panel, /<label for="vp-rounds">/);
   assert.match(panel, /id="vp-status" role="status"/);
-  const ui = await fixture();
+  const ui = await fixture({}, false);
   t.after(() => ui.w.close());
+  assert.deepEqual(ui.calls, [], 'a closed panel makes no requests');
+  const details = ui.w.document.getElementById('viewpoints');
+  details.open = true;
+  details.dispatchEvent(new ui.w.Event('toggle'));
+  await ui.settle();
   assert.deepEqual(ui.calls.map(call => call.options.method), ['GET'], 'only the current choices are read');
   assert.match(ui.el('status').textContent, /Review your question and spending before starting/);
   ui.submit();

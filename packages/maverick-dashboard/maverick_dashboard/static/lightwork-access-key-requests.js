@@ -23,6 +23,7 @@
   }
   function fail(error) { if (error.authority) clear(); else status.textContent = error.name === 'AbortError' ? 'The reply was interrupted. Read the original record; no key will be issued again automatically.' : error.message; }
   function select(operation, label) { if (!Array.from(choice.options).some(function (o) { return o.value === operation; })) { var option = node('option', label, choice); option.value = operation; } choice.value = operation; }
+  function inventoryPath() { return new URL(location.href).searchParams.get('all') ? '?all=1' : ''; }
   function accept(state) {
     context = state.context; enabled = state.enabled;
     var all = state.keys.concat((state.service_accounts || []).flatMap(function (account) { return account.keys; }));
@@ -38,7 +39,7 @@
   }
   async function reload() {
     if (busy || invalid) return false; var started = ++generation; lock(true);
-    try { var state = await request(new URL(location.href).searchParams.get('all') ? '?all=1' : ''); if (started !== generation) return false; accept(state); return true; }
+    try { var state = await request(inventoryPath()); if (started !== generation) return false; accept(state); return true; }
     catch (error) { if (started === generation) fail(error); return false; }
     finally { if (started === generation) lock(false); }
   }
@@ -58,15 +59,21 @@
   }
   function reviewValues(rows) {
     if (!Array.isArray(rows) || rows.length !== 8) throw new Error('This complete review could not be displayed. No key was changed.');
+    node('h3', 'Review this key change', reviewBox);
+    var fields = node('dl', undefined, reviewBox); fields.className = 'ak-review-fields';
     rows.forEach(function (row) {
       if (!row || typeof row.label !== 'string' || !Object.prototype.hasOwnProperty.call(row,'after')) throw new Error('This complete review could not be displayed. No key was changed.');
-      node('h4', row.label, reviewBox); var value = row.after;
-      if (Array.isArray(value)) { var list = node('ul', undefined, reviewBox); value.forEach(function (item) { if (typeof item !== 'string') throw new Error('This complete permission review is unavailable.'); node('li', item, list); }); }
-      else { var text = node('p', value === null ? 'Not applicable' : value, reviewBox); text.style.whiteSpace = 'pre-wrap'; text.style.overflowWrap = 'anywhere'; }
+      var field = node('div', undefined, fields);
+      node('dt', row.label, field);
+      var value = row.after, description = node('dd', undefined, field);
+      if (Array.isArray(value)) { var list = node('ul', undefined, description); value.forEach(function (item) { if (typeof item !== 'string') throw new Error('This complete permission review is unavailable.'); node('li', item, list); }); }
+      else description.textContent = value === null ? 'Not applicable' : value;
     });
   }
   async function review(action, keyId) {
-    if (busy || invalid || !context) return; var started = ++generation, body = {context:context,action:action}; root.open = true; lock(true); reviewBox.replaceChildren();
+    if (busy || invalid || !context) return;
+    var opener = document.activeElement;
+    var started = ++generation, body = {context:context,action:action}; root.open = true; lock(true); reviewBox.replaceChildren();
     if (action === 'create') { body.label = document.getElementById('ak-label').value; body.scopes = Array.from(document.querySelectorAll('#ak-scope-boxes input:checked')).map(function (f) { return f.value; }); body.workspace = document.getElementById('ak-workspace').value; var days = document.getElementById('ak-days').value; if (days) body.expires_in_days = Number(days); var owner = document.getElementById('ak-owner').value; if (owner) body.owner = owner; }
     else body.key_id = keyId;
     try {
@@ -81,13 +88,13 @@
         select(checked.operation, 'Original request just reviewed'); lock(true); apply.disabled = true; page.clearSecret(); shownKey = '';
         try {
           var value = await request('/apply', {token:checked.token,confirmed:true}); if (started !== generation) return;
-          var fresh = await request(''); if (started !== generation) return; accept(fresh); reviewBox.replaceChildren(); result(value);
+          var fresh = await request(inventoryPath()); if (started !== generation) return; accept(fresh); reviewBox.replaceChildren(); result(value);
           var allowed = fresh.keys.concat((fresh.service_accounts || []).flatMap(function (account) { return account.keys; }));
           if (value.secret && value.key && allowed.some(function (key) { return key.id === value.key.id; })) { shownKey = value.key.id; page.showSecret(value); }
         } catch (error) { if (started === generation) { reviewBox.replaceChildren(); fail(error); } }
         finally { if (started === generation) lock(false); }
       });
-      var cancel = node('button', 'Cancel this review', actions); cancel.type = 'button'; cancel.className = 'btn btn--ghost'; cancel.addEventListener('click', function () { if (!busy) { reviewBox.replaceChildren(); status.textContent = 'Review cancelled. Entered work and current keys were kept.'; } });
+      var cancel = node('button', 'Cancel this review', actions); cancel.type = 'button'; cancel.className = 'btn btn--ghost'; cancel.addEventListener('click', function () { if (!busy) { reviewBox.replaceChildren(); status.textContent = 'Review cancelled. Entered work and current keys were kept.'; if (opener && opener.isConnected) opener.focus(); } });
       status.textContent = 'Nothing has changed. Confirm this exact reviewed request once.'; reviewBox.scrollIntoView({block:'start'}); consent.focus();
     } catch (error) { if (started === generation) { reviewBox.replaceChildren(); fail(error); } }
     finally { if (started === generation) lock(false); }
@@ -100,7 +107,7 @@
   window.LightworkAccessKeys = {review:review,reload:reload,open:async function (expected, originals, isCurrent) {
     if (busy || invalid || !/^[a-f0-9]{64}$/.test(expected) || (isCurrent && !isCurrent())) return false;
     var started = generation;
-    try { var state = await request(''); if (started !== generation || (isCurrent && !isCurrent()) || state.context !== expected) return false; accept(state); root.open = originals; var target = originals ? choice : document.getElementById('ak-label'); if (isCurrent && !isCurrent()) return false; target.scrollIntoView({block:'center'}); target.focus(); lock(false); return document.activeElement === target; }
+    try { var state = await request(inventoryPath()); if (started !== generation || (isCurrent && !isCurrent()) || state.context !== expected) return false; accept(state); root.open = originals; var target = originals ? choice : document.getElementById('ak-label'); if (isCurrent && !isCurrent()) return false; if (!originals && page.openCreate && !page.openCreate(true)) return false; target.scrollIntoView({block:'center'}); target.focus(); lock(false); return document.activeElement === target; }
     catch (error) { if (started === generation) fail(error); return false; }
   }};
   lock(false); reload().then(function (loaded) { if (loaded && choice.value) original(); });

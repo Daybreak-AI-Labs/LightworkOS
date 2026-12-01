@@ -18,6 +18,7 @@ import secrets
 import stat
 import threading
 import time
+import weakref
 from typing import NoReturn
 
 from fastapi import (
@@ -388,12 +389,41 @@ def _require_halt_permission(request: Request) -> bool:
 
 
 _PERF_SLA_CACHE_TTL_SECONDS = 60.0
-_PERF_SLA_LOCK = asyncio.Lock()
+_PERF_SLA_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
 _PERF_SLA_CACHE: tuple[float, list[dict], str | None] | None = None
 _PERF_HISTORY_MAX_FILES = 128
 _COMPLIANCE_PACKET_CACHE_TTL_SECONDS = 60.0
-_COMPLIANCE_PACKET_LOCK = asyncio.Lock()
+_COMPLIANCE_PACKET_CACHE_MAX_ENTRIES = 64
+_COMPLIANCE_PACKET_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
 _COMPLIANCE_PACKET_CACHE: dict[tuple[str, str], tuple[float, str]] = {}
+
+
+def _loop_lock(
+    locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock],
+) -> asyncio.Lock:
+    """Return an ``asyncio.Lock`` bound to the currently running event loop."""
+    loop = asyncio.get_running_loop()
+    lock = locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        locks[loop] = lock
+    return lock
+
+
+def _prune_ttl_cache(cache: dict, now: float, ttl: float, max_entries: int) -> None:
+    """Evict expired entries and bound ``cache`` to ``max_entries`` oldest-first."""
+    for key, entry in list(cache.items()):
+        if now - entry[0] >= ttl:
+            cache.pop(key, None)
+    overflow = len(cache) - max_entries
+    if overflow > 0:
+        oldest = sorted(cache.items(), key=lambda item: item[1][0])[:overflow]
+        for key, _entry in oldest:
+            cache.pop(key, None)
 
 
 def _active_cache_context() -> tuple[str, str]:
@@ -5476,6 +5506,7 @@ async def download_goal_attachment(
     request: Request,
     goal_id: int,
     attachment_id: int,
+    revision: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
 ) -> Response:
     """Serve one stored attachment back to the browser (goal-page panel).
 
@@ -5492,6 +5523,8 @@ async def download_goal_attachment(
     match = next((a for a in w.list_attachments(goal_id) if a.id == attachment_id), None)
     if match is None:
         raise HTTPException(status_code=404, detail="no such attachment")
+    if revision is not None and not hmac.compare_digest(match.sha256, revision):
+        raise HTTPException(status_code=409, detail="This saved file revision is unavailable.")
     from pathlib import Path as _Path
 
     path = _Path(match.path)
@@ -5501,15 +5534,16 @@ async def download_goal_attachment(
 
         fetched = await run_in_threadpool(s3_fetch, goal_id, path.name)
         if fetched is None:
-            raise HTTPException(status_code=410, detail="attachment bytes not on this host")
+            raise HTTPException(status_code=410, detail="This attachment is no longer available to download.")
         path = fetched
     from maverick.attachments import is_sealed_file, read_bytes
     headers = {
         "Content-Disposition": _attachment_content_disposition(match.filename),
         "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
     }
     media_type = match.mime or "application/octet-stream"
-    if not await run_in_threadpool(is_sealed_file, path):
+    if revision is None and not await run_in_threadpool(is_sealed_file, path):
         return FileResponse(path, media_type=media_type, headers=headers)
     from .decrypt_budget import BUDGET, DecryptBusy
 
@@ -5518,6 +5552,10 @@ async def download_goal_attachment(
         # released, so a sealed attachment is decrypted in full, never
         # streamed; a shared budget bounds how many are held at once.
         with BUDGET.reserve(2 * path.stat().st_size):
+            if revision is not None:
+                from maverick.attachments import read_recorded_bytes
+
+                return read_recorded_bytes(path, size=match.size_bytes, sha256=revision)
             return read_bytes(path)
 
     try:
@@ -5528,7 +5566,13 @@ async def download_goal_attachment(
             detail="Several large files are being prepared right now. Try again in a minute.",
         ) from exc
     except Exception as exc:
-        raise HTTPException(status_code=409, detail="attachment could not be opened here") from exc
+        detail = "This saved file revision is unavailable." if revision is not None else "attachment could not be opened here"
+        raise HTTPException(status_code=409, detail=detail) from exc
+    if revision is not None:
+        current = w.get_goal(goal_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="no such goal")
+        assert_goal_access(request, current)
     return Response(content=content, media_type=media_type, headers=headers)
 
 
@@ -6553,6 +6597,7 @@ _TOOL_INDEX_CACHE: list[dict] | None = None
 _TOOL_SCHEMA_CACHE: dict[str, dict] | None = None
 _TOOL_CATALOG_CACHE: dict[str, tuple[float, list[dict], dict[str, dict]]] = {}
 _TOOL_CATALOG_TTL_SECONDS = 30.0
+_TOOL_CATALOG_MAX_ENTRIES = 256
 _TOOL_INDEX_LOCK = threading.Lock()
 
 
@@ -6614,7 +6659,14 @@ def _live_tool_index(
 
     idx, schemas = project_tools(live)
     with _TOOL_INDEX_LOCK:
-        _TOOL_CATALOG_CACHE[scope] = (time.monotonic(), idx, schemas)
+        updated_at = time.monotonic()
+        _TOOL_CATALOG_CACHE[scope] = (updated_at, idx, schemas)
+        _prune_ttl_cache(
+            _TOOL_CATALOG_CACHE,
+            updated_at,
+            _TOOL_CATALOG_TTL_SECONDS,
+            _TOOL_CATALOG_MAX_ENTRIES,
+        )
     return idx
 
 
@@ -7714,10 +7766,14 @@ def _security_register_snapshot() -> dict:
         if cached is not None and now - cached[0] < _SECURITY_REGISTER_CACHE_TTL_SECONDS:
             return cached[1]
         snapshot = _security_register_snapshot_uncached()
-        _security_register_cache[cache_key] = (time.monotonic(), snapshot)
-        for key, (created_at, _value) in list(_security_register_cache.items()):
-            if time.monotonic() - created_at >= _SECURITY_REGISTER_CACHE_TTL_SECONDS:
-                _security_register_cache.pop(key, None)
+        updated_at = time.monotonic()
+        _security_register_cache[cache_key] = (updated_at, snapshot)
+        _prune_ttl_cache(
+            _security_register_cache,
+            updated_at,
+            _SECURITY_REGISTER_CACHE_TTL_SECONDS,
+            64,
+        )
         return snapshot
 
 
@@ -8691,10 +8747,16 @@ def edit_deliverable(request: Request, goal_id: int, payload: DeliverableEditIn)
     assert_goal_access(request, g)
     from maverick.goal_mutations import GoalMutationConflict, edit_result
 
+    if payload.final_attachment_id is not None:
+        from .deliverable_policy import goal_gate
+
+        if goal_gate(g.domain) is not None:
+            raise HTTPException(status_code=409, detail="This task uses a separate review process for its files.")
     revised = payload.text or ""
     try:
         receipt = edit_result(w, goal_id, text=revised, expected_updated_at=payload.expected_updated_at,
-                              operation_id=payload.operation_id, actor=caller_principal(request) or "local administrator")
+                              operation_id=payload.operation_id, actor=caller_principal(request) or "local administrator",
+                              final_attachment_id=payload.final_attachment_id)
     except GoalMutationConflict as exc:
         current = w.get_goal(goal_id)
         raise HTTPException(status_code=409, detail={"message": str(exc),
@@ -11068,8 +11130,9 @@ async def copilot_endpoint(request: Request, payload: CopilotIn, response: Respo
     page. Answers product questions grounded in the page the user is on.
     A closed, deterministic page guide works without a provider; a configured
     provider adds unverified conversational guidance using the same server-owned
-    context as prompt material. Read-only by design: it explains and points, it
-    never acts."""
+    context as prompt material. Read-only by default: it explains and points;
+    opt-in governed actions run through ``copilot_operations`` under the same
+    authorization and current-state checks as the direct UI."""
     require_permission(request, "view")
     from starlette.concurrency import run_in_threadpool as run_detail_in_threadpool
 
@@ -12306,17 +12369,21 @@ async def compliance_packet_download(request: Request) -> Response:
     if cached is not None and now - cached[0] < _COMPLIANCE_PACKET_CACHE_TTL_SECONDS:
         body = cached[1]
     else:
-        async with _COMPLIANCE_PACKET_LOCK:
+        async with _loop_lock(_COMPLIANCE_PACKET_LOCKS):
             now = time.monotonic()
             cached = _COMPLIANCE_PACKET_CACHE.get(cache_key)
             if cached is not None and now - cached[0] < _COMPLIANCE_PACKET_CACHE_TTL_SECONDS:
                 body = cached[1]
             else:
                 body = await run_in_threadpool(_build_compliance_packet_body)
-                _COMPLIANCE_PACKET_CACHE[cache_key] = (time.monotonic(), body)
-                for key, (created_at, _value) in list(_COMPLIANCE_PACKET_CACHE.items()):
-                    if time.monotonic() - created_at >= _COMPLIANCE_PACKET_CACHE_TTL_SECONDS:
-                        _COMPLIANCE_PACKET_CACHE.pop(key, None)
+                updated_at = time.monotonic()
+                _COMPLIANCE_PACKET_CACHE[cache_key] = (updated_at, body)
+                _prune_ttl_cache(
+                    _COMPLIANCE_PACKET_CACHE,
+                    updated_at,
+                    _COMPLIANCE_PACKET_CACHE_TTL_SECONDS,
+                    _COMPLIANCE_PACKET_CACHE_MAX_ENTRIES,
+                )
     return Response(
         content=body,
         media_type="application/json",
@@ -13589,7 +13656,7 @@ async def _cached_perf_sla() -> tuple[list[dict], str | None]:
         if now < expires_at:
             return rows, error
 
-    async with _PERF_SLA_LOCK:
+    async with _loop_lock(_PERF_SLA_LOCKS):
         now = time.monotonic()
         if _PERF_SLA_CACHE is not None:
             expires_at, rows, error = _PERF_SLA_CACHE

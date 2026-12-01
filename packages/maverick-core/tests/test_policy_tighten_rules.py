@@ -109,7 +109,7 @@ CASES = {
     "sandbox.long_command_timeout": dict(os=600, s=300, l=1200, us=300, ul=86400),
     "sandbox.timeout": dict(os=60, s=30, l=120, us=30, ul=120),
     "sandbox.warm": _perm(False),
-    "sandbox.contained_commands_without_approval": _perm(True),
+    "sandbox.contained_commands_without_approval": _perm(False),
     "approval.ask_outside_areas": _prot(False),
     # A workspace may add hosts a tool must not reach and narrow the hosts it
     # may reach; a tool rule that is not a table is ignored.
@@ -725,3 +725,13 @@ def test_a_workspace_host_has_a_plain_shape_before_it_matches(consumer, host, ap
 def test_invisible_disclosure_text_cannot_turn_the_disclosure_off(load, invisible):
     merged, reported, _ = load("compliance.disclosure_text", "Org text", invisible)
     assert merged.get("disclosure_text") == "Org text" and reported
+
+
+def test_enterprise_org_blocks_tenant_enabling_web_search(consumer):
+    from maverick import config
+
+    org = "[enterprise]\nmode = true\n"
+    tenant = "[capabilities]\nweb_search = true\n"
+    caps, ignored = consumer(org, tenant, lambda: config.load_config().get("capabilities", {}))
+    assert caps.get("web_search") is not True
+    assert "capabilities.web_search" in ignored

@@ -6,6 +6,9 @@ test('a saved answer exposes the product and its print, copy, download and share
   await page.addInitScript(() => { window.print = () => { window.__printed = true; }; });
   await page.goto(`/chat/goal/${fixture.review_goal}`);
 
+  const workspaceNavigation = page.locator('.cs-workspace-nav');
+  await expect(workspaceNavigation.locator('summary')).toHaveText('Workspace navigation');
+  if (!(await workspaceNavigation.evaluate(details => details.open))) await workspaceNavigation.locator('summary').click();
   const product = page.getByRole('navigation', {name: 'Primary'});
   // Workflows is a sidebar group entry; Recent pages may repeat it by design.
   await expect(product.locator('.navgrp__items').getByRole('link', {name: 'Workflows', exact: true})).toBeVisible();
@@ -20,6 +23,7 @@ test('a saved answer exposes the product and its print, copy, download and share
     'Synthetic captured deliverable. Evidence limitations remain explicit.'
   );
 
+  await page.locator('#answer-actions-toggle').click();
   await page.getByRole('button', {name: 'Print conversation'}).click();
   await expect.poll(() => page.evaluate(() => window.__printed)).toBe(true);
   await page.emulateMedia({media: 'print'});
@@ -38,9 +42,9 @@ test('a saved answer exposes the product and its print, copy, download and share
   await page.emulateMedia({media: 'screen'});
 
   const answerActions = page.getByRole('group', {name: 'Answer actions', exact: true});
-  await expect(answerActions.getByRole('link', {name: 'Download Word document'})).toHaveAttribute('href', `/chat/goal/${fixture.review_goal}/download.docx`);
+  await expect(answerActions.getByRole('link', {name: 'Export answer as Word'})).toHaveAttribute('href', `/chat/goal/${fixture.review_goal}/download.docx`);
   const downloaded = page.waitForEvent('download');
-  await answerActions.getByRole('link', {name: 'Download Markdown'}).click();
+  await answerActions.getByRole('link', {name: 'Export answer as Markdown'}).click();
   expect((await downloaded).suggestedFilename()).toBe(`lightwork-answer-${fixture.review_goal}.md`);
 
   await page.getByRole('button', {name: 'Share', exact: true}).click();
@@ -59,8 +63,6 @@ test('a saved answer exposes the product and its print, copy, download and share
   await page.setViewportSize({width: 390, height: 844});
   await expect(page.getByRole('button', {name: 'Menu', exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Menu', exact: true}).click();
-  // Workflows is a sidebar group entry; Recent pages may repeat it by design.
-  await expect(product.locator('.navgrp__items').getByRole('link', {name: 'Workflows', exact: true})).toBeVisible();
   await expect(page.getByRole('button', {name: 'Close menu'})).toBeVisible();
   await expect(page.locator('main')).toHaveAttribute('inert', '');
   const firstNavigation = page.locator('#cs-side .cs-brand');
@@ -69,6 +71,9 @@ test('a saved answer exposes the product and its print, copy, download and share
   expect(await page.evaluate(() => document.getElementById('cs-side').contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Tab');
   await expect(firstNavigation).toBeFocused();
+  if (!(await workspaceNavigation.evaluate(details => details.open))) await workspaceNavigation.locator('summary').click();
+  // Workflows is a sidebar group entry; Recent pages may repeat it by design.
+  await expect(product.locator('.navgrp__items').getByRole('link', {name: 'Workflows', exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Close menu'}).click();
   await expect(page.getByRole('button', {name: 'Menu', exact: true})).toBeFocused();
   await expect(page.locator('#cs-side')).toHaveCSS('visibility', 'hidden');
@@ -86,6 +91,7 @@ test('Print waits for both earlier pages and includes answered clarifications', 
   }));
   await page.goto(`/chat/goal/${goalId}`);
   await page.locator('#earlier-history').evaluate(node => { node.dataset.before = '100'; });
+  await page.locator('#answer-actions-toggle').click();
   await page.getByRole('button', {name: 'Print conversation'}).click();
   await expect.poll(() => releases.length).toBe(1);
   expect(await page.evaluate(() => window.__printed === true)).toBe(false);
@@ -119,6 +125,7 @@ test('Print refuses a partial long conversation when history cannot load', async
   await page.goto(`/chat/goal/${goalId}`);
   await expect(page.locator('#history-load')).toBeVisible();
   expect(Number(await page.locator('#earlier-history').getAttribute('data-before'))).toBeGreaterThan(1);
+  await page.locator('#answer-actions-toggle').click();
   await page.locator('#print-result').click();
   await expect(page.locator('#answer-action-msg')).toContainText('Printing is still loading');
   expect(await page.evaluate(() => window.__printed === true)).toBe(false);
@@ -128,11 +135,12 @@ test('message actions arrive after live completion without losing a reply or pri
   const fixture = await (await request.post('/__browser_fixture/chat')).json();
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto(`/chat/goal/${fixture.goal_id}`);
+  await page.locator('.chat-message-menu:has(.turn-copy) > summary').click();
   const earlier = page.getByRole('group', {name: 'Earlier answer actions'});
   await earlier.getByRole('button', {name: 'Copy answer'}).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Earlier answer as originally delivered.');
   const priorDownload = page.waitForEvent('download');
-  await earlier.getByRole('link', {name: 'Download Markdown'}).click();
+  await earlier.getByRole('link', {name: 'Export answer as Markdown'}).click();
   const savedPrior = await priorDownload;
   const stream = await savedPrior.createReadStream();
   const chunks = [];
@@ -145,12 +153,13 @@ test('message actions arrive after live completion without losing a reply or pri
   await expect(page.locator('#answer-input')).toHaveValue('Keep this unsent reply.');
   await actions.getByRole('button', {name: 'Copy answer'}).click();
   await expect.poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).replace(/\r\n/g, '\n'))).toBe('## Finished answer\n\nDelivery is planned for Friday.');
+  await page.locator('#answer-actions-toggle').click();
   await actions.getByRole('button', {name: 'Edit & save'}).click();
   await page.locator('#edit-text').fill('Unsaved draft that must not replace the delivered answer.');
   await actions.getByRole('button', {name: 'Copy answer'}).click();
   await expect.poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).replace(/\r\n/g, '\n'))).toBe('## Finished answer\n\nDelivery is planned for Friday.');
   const downloaded = page.waitForEvent('download');
-  await actions.getByRole('link', {name: 'Download Markdown'}).click();
+  await actions.getByRole('link', {name: 'Export answer as Markdown'}).click();
   expect((await downloaded).suggestedFilename()).toBe(`lightwork-answer-${fixture.goal_id}.md`);
   await actions.getByRole('button', {name: 'Share', exact: true}).click();
   await page.getByRole('button', {name: 'Review share link'}).click();

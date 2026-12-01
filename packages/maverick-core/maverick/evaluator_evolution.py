@@ -558,10 +558,13 @@ def _eps() -> float:
 
 
 def _audit(content: str, **fields: object) -> None:
+    from .audit import AuditRefused, EventKind, record
+
     try:
-        from .audit import EventKind, record
         record(EventKind.LEARNING_UPDATE, agent="evaluator_evolution",
                content=content, **fields)
+    except AuditRefused:
+        raise
     except Exception:  # pragma: no cover -- audit is best-effort, never blocks
         log.debug("evaluator-evolution audit failed", exc_info=True)
 

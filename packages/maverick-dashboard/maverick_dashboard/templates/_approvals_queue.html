@@ -15,6 +15,12 @@
 {% macro _budget_text(budget) -%}{{ budget | approval_spending }}{%- endmacro %}
 {% from "_empty_state.html" import empty_state %}
 {% from "_comments.html" import comments %}
+{% if approvals %}
+<details class="approval-bulk">
+  <summary>Manage several requests</summary>
+  <div id="approval-bulk-anchor"></div>
+</details>
+{% endif %}
 <div id="approval-queue" class="approval-list" aria-label="Requests waiting for your decision">
 {% if approvals %}
   {% for a in approvals %}
@@ -33,6 +39,7 @@
     {% set own_vote_counts = (a.approvals_required or 1) <= 1 or self_approval_allowed|default(false) %}
     {# Approval progress comes with the page (app._approval_progress), plain
        text rather than one status request and announcement per card. #}
+    {% set review_summary = approval_details.get(a.id, a.detail or '') if approval_details else (a.detail or '') %}
     {% set progress = approval_progress.get(a.id) if approval_progress else None %}
     {% set own_note = own_request_notes.get(a.id, '') if own_request_notes else '' %}
     <article class="approval-item" data-id="{{ a.id }}" data-label="{{ action_label }}" data-risk="{{ a.risk }}" data-bulk-id="{{ a.id }}" data-bulk-label="{{ action_label }} (#{{ a.id }})"{% if own_request %} data-own-request="yes"{% endif %}
@@ -46,24 +53,14 @@
         {% if approval_reminders and a.id in approval_reminders %}<span class="badge pending approval-reminder">Reminder sent</span>{% endif %}
         <span class="badge approval-outcome" hidden></span>
       </div>
-      <dl class="approval-item__meta">
-        <div><dt>From</dt><dd>
-          {% set _src = sources.get(a.id) if sources else None %}
-          {% if a.provenance == 'rehearsal' %}<span class="badge blocked">Lightwork paused this step</span>{% elif _src %}<span class="badge blocked">{{ _src }}</span>{% else %}<span class="muted">An agent asked for permission</span>{% endif %}
-        </dd></div>
-        <div><dt>Applies to</dt><dd>{{ scope_text }}</dd></div>
-        {% if card %}<div><dt>Requested by</dt><dd>{{ card.authority.actor | identity }} · {{ card.authority.role | role_label }}</dd></div>
-        <div><dt>Decide by</dt><dd>{{ card.expires_at | datetime }}{% if card_status == 'expired' %} <span class="badge blocked">Expired</span>{% endif %}</dd></div>{% endif %}
-      </dl>
       <div class="muted approval-detail">
-        <p>{{ approval_details.get(a.id, a.detail or '') if approval_details else (a.detail or '') }}</p>
+        {% if review_summary | trim and review_summary | trim != action_label %}<p>{{ review_summary }}</p>{% endif %}
         {% if card %}
         <section class="approval-card" aria-label="What you are approving">
-          <p class="approval-authority-note"><strong>{% if a.provenance == 'harness_refine' %}{{ card.authority.actor | identity }} suggested this change — the decision is yours.{% else %}This is Lightwork's suggestion — the decision is yours.{% endif %}</strong>
-            Your decision applies only to exactly what is described here.</p>
           <dl class="approval-card-grid">
             <div><dt>What it changes</dt><dd>{{ card.target.label }}</dd></div>
-            <div><dt>Spending</dt><dd>{{ _budget_text(card.budget) }}</dd></div>
+            <div><dt>Maximum spending</dt><dd>{{ _budget_text(card.budget) }}</dd></div>
+            <div><dt>Decide by</dt><dd>{{ card.expires_at | datetime }}{% if card_status == 'expired' %} <span class="badge blocked">Expired</span>{% endif %}</dd></div>
           </dl>
           {% if card.parameters.summary %}<div class="approval-parameters"><strong>What it will do</strong><ul>{% for item in card.parameters.summary %}<li>{{ item }}</li>{% endfor %}</ul></div>{% endif %}
           {% if card.display and card.display.command %}<div class="approval-command"><strong id="approval-command-label-{{ a.id }}">Command it will run</strong>
@@ -71,8 +68,9 @@
           <div class="approval-preview"><div><strong>Before</strong><p>{{ card.preview.before }}</p></div><div><strong>After</strong><p>{{ card.preview.after }}</p></div></div>
           <div class="approval-consequences">
             <div><strong>What happens next{% if card.consequences.irreversible %} <span class="badge blocked">Can't be undone</span>{% endif %}</strong><ul>{% for item in card.consequences.known_effects %}<li>{{ item }}</li>{% endfor %}</ul></div>
-            <div><strong>Open questions</strong>{% if card.consequences.unresolved_assumptions %}<ul>{% for item in card.consequences.unresolved_assumptions %}<li>{{ item }}</li>{% endfor %}</ul>{% else %}<p>None.</p>{% endif %}</div>
+            {% if card.consequences.unresolved_assumptions %}<div><strong>Open questions</strong><ul>{% for item in card.consequences.unresolved_assumptions %}<li>{{ item }}</li>{% endfor %}</ul></div>{% endif %}
           </div>
+          <p class="approval-authority-note">{% if a.provenance == 'harness_refine' %}{{ card.authority.actor | identity }} suggested this change — the decision is yours.{% else %}This is Lightwork's suggestion — the decision is yours.{% endif %} Your decision applies only to this change.</p>
           <details class="approval-tech">
             <summary>Technical details (for auditors)</summary>
             <dl>
@@ -90,15 +88,25 @@
           <p class="approval-card-error" role="alert">This older request is missing the details needed to approve it safely. Reject it and ask for a new request.</p>
         {% endif %}
       </div>
-      {% if comments_enabled() %}{{ comments('approval', a.id, 'Comments on this request', collapsed=True) }}{% endif %}
+      <dl class="approval-item__meta">
+        <div><dt>From</dt><dd>
+          {% set _src = sources.get(a.id) if sources else None %}
+          {% if a.provenance == 'rehearsal' %}<span class="badge blocked">Lightwork paused this step</span>{% elif _src %}<span class="badge blocked">{{ _src }}</span>{% else %}<span class="muted">An agent asked for permission</span>{% endif %}
+        </dd></div>
+        <div><dt>Applies to</dt><dd>{{ scope_text }}</dd></div>
+        {% if card %}<div><dt>Requested by</dt><dd>{{ card.authority.actor | identity }} · {{ card.authority.role | role_label }}</dd></div>{% endif %}
+      </dl>
       <p class="approval-item__decided muted" hidden></p>
       {% if own_note %}<p class="muted approval-own-note" id="approval-own-note-{{ a.id }}">{{ own_note }}</p>{% endif %}
       <div class="approval-actions">
-        <button type="button" class="btn btn--ghost approval-copilot" data-id="{{ a.id }}">Review with Copilot</button>
-        <button type="button" class="btn approval-btn" data-id="{{ a.id }}" data-action="approve"{% if card %} data-binding="{{ card.binding_sha256 }}"{% endif %}{% if card_status in ('expired', 'invalid', 'legacy') %} disabled title="A new request is needed before this can be approved"{% elif own_note %} disabled title="{{ own_note }}" aria-describedby="approval-own-note-{{ a.id }}"{% elif own_request and not own_vote_counts %} disabled title="You asked for this, so other people must approve it."{% elif progress and progress.recorded %} disabled{% endif %}>{{ ut('Approve "{action}"', action=(action_label | truncate(48, true, '…'))) if ut is defined else 'Approve "' ~ (action_label | truncate(48, true, '…')) ~ '"' }}</button>
-        <button type="button" class="btn btn--ghost approval-btn" data-id="{{ a.id }}" data-action="deny">{{ ut('Reject "{action}"', action=(action_label | truncate(48, true, '…'))) if ut is defined else 'Reject "' ~ (action_label | truncate(48, true, '…')) ~ '"' }}</button>
+        <button type="button" class="btn approval-btn" data-id="{{ a.id }}" data-action="approve" aria-label="{{ ut('Approve "{action}"', action=(action_label | truncate(48, true, '…'))) if ut is defined else 'Approve "' ~ (action_label | truncate(48, true, '…')) ~ '"' }}"{% if card %} data-binding="{{ card.binding_sha256 }}"{% endif %}{% if card_status in ('expired', 'invalid', 'legacy') %} disabled title="A new request is needed before this can be approved"{% elif own_note %} disabled title="{{ own_note }}" aria-describedby="approval-own-note-{{ a.id }}"{% elif own_request and not own_vote_counts %} disabled title="You asked for this, so other people must approve it."{% elif progress and progress.recorded %} disabled{% endif %}>{{ ut('Approve') if ut is defined else 'Approve' }}</button>
+        <button type="button" class="btn btn--ghost approval-btn" data-id="{{ a.id }}" data-action="deny" aria-label="{{ ut('Reject "{action}"', action=(action_label | truncate(48, true, '…'))) if ut is defined else 'Reject "' ~ (action_label | truncate(48, true, '…')) ~ '"' }}">{{ ut('Reject') if ut is defined else 'Reject' }}</button>
         <button type="button" class="btn btn--ghost approval-btn" data-id="{{ a.id }}" data-action="revise">{{ ut('Send back for changes') if ut is defined else 'Send back for changes' }}</button>
         {% if progress %}<p class="approval-quorum" data-approval-quorum-status="1">{{ progress.text }}</p>{% endif %}
+      </div>
+      <div class="approval-secondary">
+        <button type="button" class="btn btn--ghost approval-copilot" data-id="{{ a.id }}">Review with Copilot</button>
+        {% if comments_enabled() %}{{ comments('approval', a.id, 'Comments on this request', collapsed=True) }}{% endif %}
       </div>
       <div class="approval-actions approval-actions--decided" hidden>
         <button type="button" class="btn btn--ghost approval-copilot" data-id="{{ a.id }}">Read decision with Copilot</button>
@@ -117,8 +125,7 @@
   {{ empty_state('No actions waiting for approval',
                  'The decisions above are waiting for you. Requests from agents that need a person to approve them appear here.') }}
   {% else %}
-  {{ empty_state('Nothing needs your decision right now',
-                 'Requests from agents that need a person to approve them appear here. Decisions on requests you made are listed further down.') }}
+  {{ empty_state('Nothing needs your decision right now') }}
   {% endif %}
 {% endif %}
 </div>
@@ -159,17 +166,24 @@
   </form>
 </dialog>
 
-<style>
+<style nonce="{{ csp_style_nonce }}">
+  .approval-overview { margin-block: var(--space-3); }
+  .approval-overview .hero-statebox__row { justify-content: flex-start; }
+  .approval-bulk { margin-block: var(--space-3); }
+  .approval-bulk > summary { cursor: pointer; width: fit-content; }
+  .approval-bulk:not([open]) + .approval-list [data-bulk-pick] { display: none; }
   .approval-list { display: grid; gap: var(--space-4); min-width: 0; }
   .approval-item { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; padding: var(--space-4); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-lg); }
   .approval-item__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
   .approval-item__title { margin: 0; font-size: var(--text-base); flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
-  .approval-item__meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--space-2) var(--space-3); margin: 0; font-size: var(--text-sm); }
+  .approval-item__meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: var(--space-2) var(--space-3); margin: 0; font-size: var(--text-sm); }
   .approval-item__meta div { min-width: 0; }
   .approval-item__meta dt { font-weight: var(--font-semibold); }
   .approval-item__meta dd { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
   .approval-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: auto; padding-top: var(--space-3); border-top: 1px solid var(--border); }
-  .approval-actions .btn { flex: 1 1 8rem; }
+  .approval-actions .btn { max-inline-size: 100%; overflow-wrap: anywhere; }
+  .approval-secondary { display: flex; flex-wrap: wrap; align-items: start; gap: var(--space-2); }
+  .approval-item--decided .approval-secondary { display: none; }
   .approval-actions .btn[disabled] { opacity: 0.6; cursor: not-allowed; }
   .approval-quorum { flex: 1 1 100%; margin: 0; }
   .approval-item--decided { border-color: var(--accent); }
@@ -186,9 +200,9 @@
   .approval-detail summary { cursor: pointer; color: var(--brand); font-size: var(--text-xs); }
   .approval-detail details > div { margin-top: var(--space-2); font-size: var(--text-sm); white-space: pre-wrap; }
   .approval-detail > p { margin-top: 0; overflow-wrap: anywhere; }
-  .approval-card { margin-top: var(--space-3); padding: var(--space-3); color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md); min-width: 0; }
-  .approval-authority-note { margin-top: 0; }
-  .approval-card-grid, .approval-preview, .approval-consequences { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--space-3); margin: 0; }
+  .approval-card { padding-block: var(--space-2); color: var(--text); min-width: 0; }
+  .approval-authority-note { margin-block-end: 0; color: var(--muted); font-size: var(--text-sm); }
+  .approval-card-grid, .approval-preview, .approval-consequences { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: var(--space-3); margin: 0; }
   .approval-card-grid div, .approval-preview div, .approval-consequences div { min-width: 0; }
   .approval-card dt { font-weight: var(--font-semibold); }
   .approval-card dd { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
@@ -768,7 +782,7 @@
       return r;
     }
     window.mvBulk({
-      list: queue, rows: 'article.approval-item[data-bulk-id]', noun: 'request', nouns: 'requests', filter: true,
+      list: queue, before: document.getElementById('approval-bulk-anchor') || queue, rows: 'article.approval-item[data-bulk-id]', noun: 'request', nouns: 'requests', filter: true,
       actions: [
         {label: 'Reject', verb: 'Reject', danger: true,
          ask: async function () {

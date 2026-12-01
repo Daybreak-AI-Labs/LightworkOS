@@ -1010,11 +1010,13 @@ def _default_frozen_fn() -> bool:
 
 
 def _default_audit_fn(kind: str, **payload) -> None:
-    try:
-        from .audit import record
+    from .audit import AuditRefused, record
 
+    try:
         goal_id = payload.pop("goal_id", None)
         record(kind, agent="earned_autonomy", goal_id=goal_id, **payload)
+    except AuditRefused:
+        raise
     except Exception:  # pragma: no cover -- audit is best-effort, never blocks
         log.debug("earned-autonomy audit skipped", exc_info=True)
 

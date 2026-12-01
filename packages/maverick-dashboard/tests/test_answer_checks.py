@@ -128,6 +128,17 @@ def test_the_live_projection_carries_the_same_check(world):
     assert answer_checks.CHECKED in body
 
 
+def test_concerns_are_shown_before_the_answer_and_routine_details(world):
+    gid = world.create_goal("Summarize vendor spend", "")
+    episode = world.start_episode(gid)
+    world.append_event(gid, ROOT, "verify", "verifier rejected after retry")
+    world.end_episode(episode, "Here is the summary.", "success")
+    world.set_goal_status(gid, "done", result="Here is the summary.")
+    body = client.get(f"/chat/goal/{gid}/answer-panel").text
+    assert body.index('data-state="concerns"') < body.index('id="result"')
+    assert '<details class="answer-disclosure" data-answer-disclosure="answer-details">' in body
+
+
 def test_no_badge_while_the_task_is_still_working(world):
     gid = world.create_goal("Summarize vendor spend", "")
     world.append_event(gid, ROOT, "verify", "verifier accepted (conf=0.93)")

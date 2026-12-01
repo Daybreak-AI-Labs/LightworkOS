@@ -148,6 +148,8 @@ def test_run_rejects_unknown_department_and_viewers(monkeypatch, tmp_path):
 
 
 def test_the_sample_request_bubble_shows_the_plain_task_not_internal_instructions(monkeypatch, tmp_path):
+    from test_support.element_text import element_texts
+
     world_model = _isolate(monkeypatch, tmp_path, ready=True)
     from maverick import sample_outcomes
     from maverick_dashboard import first_outcome_api
@@ -164,7 +166,7 @@ def test_the_sample_request_bubble_shows_the_plain_task_not_internal_instruction
     assert "read_file" in goal.description
     # ... but the person's message bubble shows only what they asked for.
     page = _client().get(f"/chat/goal/{goal_id}").text
-    bubble = page.split('<div class="msg msg--user">', 1)[1].split('<details id="attachments-panel"', 1)[0]
+    bubble, = element_texts(page, "div", {"id": "current-request"})
     assert "invoices to purchase orders and receipts, and list every exception" in bubble
     assert "made-up sample files" in bubble
     # The bubble recognises a sample brief by the rule it starts with.

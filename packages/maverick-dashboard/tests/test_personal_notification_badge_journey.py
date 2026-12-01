@@ -140,7 +140,7 @@ def test_owner_is_enrolled_at_task_creation_and_first_check_catches_fast_outcome
 
     world.set_goal_status(completed, "done", result="Private result")
     world.set_goal_status(failed, "failed", result="Private failure")
-    world.ask("Private question", waiting)
+    question = world.ask("Private question", waiting)
     world.set_goal_status(other, "done", result="Another private result")
 
     first = client.get("/api/v1/notifications/personal")
@@ -148,9 +148,11 @@ def test_owner_is_enrolled_at_task_creation_and_first_check_catches_fast_outcome
     rows = first.json()["items"]
     assert {(row["goal_id"], row["category"]) for row in rows} == {
         (completed, "completed"), (failed, "failed"), (waiting, "needs-decision")}
-    # Each alert opens its task; a question opens it with the answer box in view.
-    assert all(row["href"] == f'/chat/goal/{row["goal_id"]}'
-               + ("#question-panel" if row["category"] == "needs-decision" else "") for row in rows)
+    assert {row["category"]: row["href"] for row in rows} == {
+        "completed": f"/chat/goal/{completed}#answer-panel",
+        "failed": f"/chat/goal/{failed}",
+        "needs-decision": f"/chat/goal/{waiting}#question-{question}",
+    }
     assert "Private result" not in first.text and "Another person's task" not in first.text
     second = client.get("/api/v1/notifications/personal").json()["items"]
     assert {row["id"] for row in second} == {row["id"] for row in rows}
@@ -189,7 +191,7 @@ def test_background_observer_records_owner_outcomes_without_an_open_inbox(
     completed = world.create_goal("Background completion", owner="user:alice")
     waiting = world.create_goal("Background question", owner="user:alice")
     world.set_goal_status(completed, "done", result="Private result")
-    world.ask("Private question", waiting)
+    question = world.ask("Private question", waiting)
     assert personal_notification_recipients.status("user:alice")["last_observed_at"] is None
 
     (home / "config.toml").write_text(
@@ -202,9 +204,10 @@ def test_background_observer_records_owner_outcomes_without_an_open_inbox(
     assert {(row["goal_id"], row["category"]) for row in rows} == {
         (completed, "completed"), (waiting, "needs-decision"),
     }
-    # Each alert opens its task; a question opens it with the answer box in view.
-    assert all(row["href"] == f'/chat/goal/{row["goal_id"]}'
-               + ("#question-panel" if row["category"] == "needs-decision" else "") for row in rows)
+    assert {row["category"]: row["href"] for row in rows} == {
+        "completed": f"/chat/goal/{completed}#answer-panel",
+        "needs-decision": f"/chat/goal/{waiting}#question-{question}",
+    }
 
 
 def test_preferences_form_waits_for_saved_values_and_inbox_reads_plainly(client_and_actor):
@@ -215,3 +218,4 @@ def test_preferences_form_waits_for_saved_values_and_inbox_reads_plainly(client_
     assert '<form class="panel" id="notification-preferences" tabindex="-1" hidden>' in page
     assert "resolved before observation" not in page and "actionable state" not in page
     assert "you see only where it stands now" in page
+    assert page.index('id="personal-notification-items"') < page.index('id="personal-background-status"')

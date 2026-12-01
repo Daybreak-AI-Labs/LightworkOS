@@ -130,12 +130,24 @@ else
 fi
 
 echo "== custom CI gates =="
-run "plugin_matrix --ci"      python -m maverick.plugin_matrix --ci
-run "domain_prose_lint --ci"  python -m maverick.domain_prose_lint --ci
-run "deprecations --ci"       python -m maverick.deprecations --ci
-run "grpc contract --check"   python -m maverick.grpc_api.contract --check
-run "a11y_audit --ci"         python -m maverick.a11y_audit --ci
-run "schema_migrations --ci"  python -m maverick.schema_migrations --ci
+run "plugin_matrix --ci"             python -m maverick.plugin_matrix --ci
+run "domain_prose_lint --ci"         python -m maverick.domain_prose_lint --ci
+run "domains-lint"                   python -m maverick.cli domains-lint
+run "reachability --ci"              python -m maverick.reachability --ci
+run "dispatch_contract --ci"         python -m maverick.dispatch_contract --ci
+run "egress_contract --ci"           python -m maverick.egress_contract --ci
+run "audit_contract --ci"            python -m maverick.audit_contract --ci
+run "deprecations --ci"              python -m maverick.deprecations --ci
+run "grpc contract --check"          python -m maverick.grpc_api.contract --check
+run "a11y_audit --ci"                python -m maverick.a11y_audit --ci
+run "async_route_audit --ci"         python -m maverick.async_route_audit --ci
+run "failure_policy --ci"            python -m maverick.failure_policy --ci
+run "schema_migrations --ci"         python -m maverick.schema_migrations --ci
+run "migration_governance --ci"      python -m maverick.migration_governance --ci
+run "regulatory_compiler --ci --all" python -m maverick.regulatory_compiler --ci --all
+run "evaluator_evolution --ci"       python -m maverick.evaluator_evolution --ci
+run "control_data_plane_e2e --ci"    python -m maverick.control_data_plane_e2e --ci
+run "control_data_plane_soak --ci"   python -m maverick.control_data_plane_soak --ci
 
 echo "== signed benchmark evidence matches current source =="
 run "governance-frontier tracked evidence" python benchmarks/eval_governance_frontier.py --verify-tracked-artifacts

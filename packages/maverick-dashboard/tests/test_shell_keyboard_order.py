@@ -96,15 +96,18 @@ def test_the_skip_link_is_the_first_keyboard_stop(name, language):
     assert first["attrs"]["href"] == "#content"
 
 
-def test_the_workspace_line_is_shown_in_the_sidebar_not_as_a_stray_page_child():
+def test_the_workspace_links_are_in_the_responsive_shell_landmarks():
     tree = Tree(render("base.html", workspace_tenant_name="Acme"))
-    link = next(node for node in tree.nodes if node["attrs"].get("href") == "/workspace/tenant")
-    line = link["parents"][-1]
+    links = [node for node in tree.nodes if node["attrs"].get("href") == "/workspace/tenant"]
+    header_link, sidebar_link = links
+    assert header_link["parents"][-1]["tag"] == "header"
+    assert header_link["attrs"]["aria-label"] == "Workspace: Acme"
+    assert text(header_link) == text(sidebar_link) == "Acme"
+    line = sidebar_link["parents"][-1]
     assert line["tag"] == "p" and "active-workspace-banner" in line["attrs"]["class"]
     # Inside the sidebar, which the grid places beside the page; never a
     # direct child of <body>, where it was auto-placed after the footer.
     assert [p["attrs"].get("id") for p in line["parents"] if p["tag"] == "aside"] == ["sidebar"]
-    assert line["parents"][-1]["tag"] != "body"
     assert text(line) == "Workspace: Acme"
 
 
@@ -138,11 +141,15 @@ def test_the_emergency_stop_label_is_not_live_until_its_first_state_is_known(nam
 def test_the_docs_link_name_starts_with_its_visible_text(name):
     tree = Tree(render(name))
     docs = [node for node in tree.nodes
-            if node["tag"] == "a" and node["attrs"].get("target") == "_blank" and text(node) == "Docs"]
+            if node["tag"] == "a" and node["attrs"].get("target") == "_blank"
+            and "shell-more__item" in node["attrs"].get("class", "").split()
+            and node["attrs"].get("href") == "https://daybreak-ai-labs.github.io/LightworkOS/"]
     assert len(docs) == 1
-    label = docs[0]["attrs"]["aria-label"]
-    # WCAG 2.5.3: a voice user who says "click Docs" reaches the link.
-    assert label.startswith("Docs") and "new tab" in label
+    link = docs[0]
+    assert any(node["attrs"].get("id") == "shell-more" for node in link["parents"])
+    label = link["attrs"].get("aria-label", text(link))
+    # WCAG 2.5.3: a voice user can name the link by its visible text.
+    assert label.startswith("Documentation") and "new tab" in label
 
 
 def test_the_sticky_top_bar_never_covers_the_focused_element():

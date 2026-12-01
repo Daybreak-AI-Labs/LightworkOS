@@ -22,7 +22,14 @@ class DeepSeekClient(OpenAIClient):
     # Inheriting 0.5x would over-charge cached input ~5x.
     CACHE_READ_MULT = 0.1
 
-    def __init__(self, api_key: str | None = None, base_url: str | None = None, *, environment=None):
+    def __init__(
+        self,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        *,
+        default_headers: dict[str, str] | None = None,
+        environment=None,
+    ):
         env = os.environ if environment is None else environment
         key = api_key or env.get("DEEPSEEK_API_KEY")
         url = base_url or env.get("DEEPSEEK_BASE_URL") or "https://api.deepseek.com/v1"
@@ -30,5 +37,6 @@ class DeepSeekClient(OpenAIClient):
             api_key=key,
             base_url=url,
             allow_openai_env_fallback=False,
+            default_headers=default_headers,
             environment=environment,
         )

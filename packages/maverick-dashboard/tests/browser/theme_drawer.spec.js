@@ -8,7 +8,7 @@ test.beforeEach(async({context,baseURL})=>{
 
 test('a four-colour white theme derives readable runtime and editor preview colours',async({page},info)=>{
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
-  await page.goto('/chat');await page.locator('#prefs-menu > summary').click();
+  await page.goto('/chat');await page.locator('#shell-more > summary').click();await page.locator('#prefs-menu > summary').click();
   await page.locator('#prefs-device-only').check();
   const saved=page.waitForResponse(response=>response.request().method()==='POST'
     &&new URL(response.url()).pathname==='/api/v1/preferences/display');
@@ -60,6 +60,35 @@ async function mobileDrawer(page){
   await expect(page.locator('.cs-brand')).toBeFocused();
   await page.keyboard.press('Tab');await expect(page.locator('#cs-menu-close')).toBeFocused();
 }
+
+test('the phone drawer puts recent chats ahead of the optional workspace menu',async({page,request})=>{
+  const created=await request.post('/__browser_fixture/chat');
+  expect(created.ok()).toBe(true);
+  const {root_id}=await created.json();
+  await mobileDrawer(page);
+
+  const recent=page.locator(`#cs-list [data-conversation-root="${root_id}"]`);
+  const workspace=page.locator('.cs-workspace-nav');
+  const summary=workspace.locator('summary').first();
+  const workspaceLink=workspace.locator('nav a').first();
+  await expect(page.getByRole('heading',{name:'Recent chats'})).toBeInViewport();
+  await expect(page.locator('#cs-filter')).toBeInViewport();
+  await expect(recent).toBeInViewport();
+  await expect(summary).toBeInViewport();
+  await expect(workspaceLink).toBeHidden();
+  await summary.press('Enter');
+  await expect(workspaceLink).toBeVisible();
+  await workspaceLink.focus();
+  await expect(workspaceLink).toBeFocused();
+
+  await page.locator('#navfinder-open').click();
+  await expect(page.locator('#navfinder-input')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#cs-menu')).toBeFocused();
+  await page.locator('#shell-more > summary').click();
+  await expect(page.locator('#help-menu > summary')).toHaveAccessibleName('Help');
+  await expect(page.locator('#help-menu > summary')).toBeVisible();
+});
 
 test('resizing an open chat drawer moves focus from hidden Close to visible navigation',async({page},info)=>{
   await mobileDrawer(page);

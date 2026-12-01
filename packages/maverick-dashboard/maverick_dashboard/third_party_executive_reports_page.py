@@ -66,7 +66,7 @@ def create_third_party_executive_reports_page_router(
     router = APIRouter(tags=["third-party-executive-report-workbench"])
 
     @router.get(PAGE_PATH, response_class=HTMLResponse, include_in_schema=False)
-    async def workbench(request: Request) -> HTMLResponse:
+    def workbench(request: Request) -> HTMLResponse:
         require_permission(request, "view")
         _tenant_selected()
         if any(

@@ -357,11 +357,14 @@ def ingest_docs(spec: IntakeSpec, kb, collection: str | None = None,
         except Exception as e:  # one bad upload must not abort onboarding
             log.warning("intake: failed to ingest %s (%s)", path, e)
     if total:
+        from .audit import AuditRefused, record
+
         try:
-            from .audit import record
             record("evidence_capture", agent="intake",
                    knowledge_collection=collection, documents=docs,
                    chunks=total, ingested_by=ingested_by or "unknown")
+        except AuditRefused:
+            raise
         except Exception:  # pragma: no cover -- audit is optional, never blocks
             log.debug("intake: knowledge ingest audit event not recorded")
     return total

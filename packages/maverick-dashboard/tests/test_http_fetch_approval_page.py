@@ -15,6 +15,8 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from test_support.element_text import element_attributes
+
 ORIGIN = {"Origin": "http://127.0.0.1"}
 SECRET = "sk-live-" + "Q7" * 20  # pragma: allowlist secret
 
@@ -124,9 +126,10 @@ def test_post_waits_on_the_approvals_page_and_runs_once_approved(sent, tmp_path)
     assert "Can&#39;t be undone" in text or "Can't be undone" in text
     assert sent == []  # nothing leaves before the decision
 
-    binding = re.search(
-        rf'data-id="{row.id}" data-action="approve" data-binding="([0-9a-f]{{64}})"', text,
-    ).group(1)
+    approve, = element_attributes(text, "button", {"data-id": str(row.id), "data-action": "approve"})
+    assert approve["aria-label"].startswith("Approve ")
+    binding = approve["data-binding"]
+    assert re.fullmatch(r"[0-9a-f]{64}", binding)
     approved = client.post(
         f"/api/v1/approvals/{row.id}/approve",
         json={"acknowledged": True, "confirmation": "approve"},

@@ -50,7 +50,7 @@ test('live work summary localizes product status without changing streamed evide
   const source=fs.readFileSync(path.join(__dirname,'../../maverick_dashboard/templates/chat_goal.html'),'utf8');
   shell(w);
   w.eval(source.slice(source.indexOf('    function cgText('),source.indexOf('    // Plain-language failure text')));
-  const start=source.indexOf('    (function () {',source.indexOf('// "Show work" strip'));
+  const start=source.indexOf('    (function () {',source.indexOf('// The work activity strip'));
   w.eval(source.slice(start,source.indexOf('    })();',start)+'    })();'.length));
   const original=doc.getElementById('events').textContent;
   doc.getElementById('events').append(doc.createElement('div'));

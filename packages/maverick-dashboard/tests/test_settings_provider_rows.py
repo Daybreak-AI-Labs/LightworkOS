@@ -99,5 +99,5 @@ def test_the_page_answered_after_save_already_shows_the_new_row_state(workspace)
     row = saved.text.split('id="provider-openai"', 1)[1].split('<div class="provider-row"', 1)[0]
     assert "Key saved, not tested yet" in row
     assert 'action="/settings/providers/test"' in row  # Test connection appears with the key
-    header = saved.text.split('class="hero-statebox"', 1)[1].split("</div>\n", 3)
-    assert "1 set up" in "".join(header)
+    summary = saved.text.split('id="settings-provider-summary"', 1)[1].split("</div>", 1)[0]
+    assert "1 set up" in summary

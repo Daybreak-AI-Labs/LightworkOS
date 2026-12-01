@@ -501,13 +501,19 @@ def for_goal(world, goal_id: int) -> list[Decision]:
     return _select(world, "d.goal_id = ?", (int(goal_id),))
 
 
-def list_open(world, *, limit: int = 200, requested_by: str | None = None) -> list[Decision]:
+def list_open(world, *, limit: int = 200, requested_by: str | None = None,
+              goal_id: int | None = None) -> list[Decision]:
     """Open decisions, oldest first; only ``requested_by``'s runs when given.
     The filter runs in the query, before the limit."""
-    if requested_by is None:
-        return _select(world, "d.status = 'open'", limit=limit)
-    return _select(world, "d.status = 'open' AND d.requested_by = ?", (str(requested_by),),
-                   limit=limit)
+    conditions = ["d.status = 'open'"]
+    params: list[str | int] = []
+    if requested_by is not None:
+        conditions.append("d.requested_by = ?")
+        params.append(str(requested_by))
+    if goal_id is not None:
+        conditions.append("d.goal_id = ?")
+        params.append(goal_id)
+    return _select(world, " AND ".join(conditions), tuple(params), limit=limit)
 
 
 def _goal_scope(store, world, alias: str = "g") -> tuple[str, tuple]:

@@ -249,7 +249,7 @@ def test_page_renders_stacked_cards_with_confirmation_and_decided_area(tmp_path)
 
 def test_phone_layout_has_no_fixed_width_wider_than_a_phone():
     source = TEMPLATE.read_text(encoding="utf-8")
-    style = source.split("<style>")[1].split("</style>")[0]
+    style = re.search(r"<style\b[^>]*>(.*?)</style>", source, re.DOTALL).group(1)
     assert "<table" not in source
     assert "overflow-x" not in style
     for raw in re.findall(r"min-width:\s*([^;]+);", style):
@@ -289,8 +289,8 @@ def test_decision_buttons_name_the_action_they_decide(tmp_path):
     _queue(w, action="send_email", risk="medium")
     text = _client().get("/approvals").text
     # The card's plain summary names the action on both buttons.
-    assert re.search(r'data-action="approve"[^>]*>Approve &#34;Update 12 Salesforce account records&#34;</button>', text)
-    assert re.search(r'data-action="deny">Reject &#34;Update 12 Salesforce account records&#34;</button>', text)
+    assert re.search(r'data-action="approve"[^>]*aria-label="Approve &#34;Update 12 Salesforce account records&#34;"[^>]*>Approve</button>', text)
+    assert re.search(r'data-action="deny"[^>]*aria-label="Reject &#34;Update 12 Salesforce account records&#34;"[^>]*>Reject</button>', text)
     source = TEMPLATE.read_text(encoding="utf-8")
     # No bare yes or generic OK on any approval button or confirmation.
     assert "Yes, approve" not in source
@@ -336,7 +336,7 @@ def test_the_queue_names_the_card_summary_on_its_buttons(tmp_path):
     w = _world(tmp_path)
     _queue(w, risk="medium")
     text = _client().get("/approvals").text
-    assert 'Approve &#34;Update 12 Salesforce account records&#34;</button>' in text
+    assert 'aria-label="Approve &#34;Update 12 Salesforce account records&#34;"' in text
     assert 'data-label="Update 12 Salesforce account records"' in text
 
 

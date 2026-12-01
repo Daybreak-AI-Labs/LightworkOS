@@ -85,6 +85,33 @@ test("plain text without markdown survives with its line structure", t => {
   assert.equal(html(window, null), "");
 });
 
+test("each Chat paragraph determines its direction and wide print tables retain the last column", t => {
+  const window = fixture('<body class="chat-shell"><main><div class="prose" data-markdown></div></main></body>');
+  t.after(() => window.close());
+  const headers = Array.from({length: 30}, (_, index) => 'Head ' + index);
+  const row = headers.map((_, index) => 'Value ' + index);
+  const result = window.document.querySelector('.prose');
+  result.textContent = 'English first.\n\nالعربية هنا.\n\n' +
+    [headers, headers.map(() => '---'), row].map(cells => '| ' + cells.join(' | ') + ' |').join('\n');
+  const original = result.textContent;
+  window.lwMarkdown.upgrade(window.document);
+  assert.deepEqual(Array.from(result.querySelectorAll('p'), p => [p.dir,p.textContent]),
+    [['auto','English first.'],['auto','العربية هنا.']]);
+  assert.match(original, /Value 29/);
+  const region = result.querySelector('.answer-table-scroll');
+  assert.equal(region.tabIndex, 0);
+  assert.equal(region.getAttribute('aria-label'), 'Scrollable table');
+  window.dispatchEvent(new window.Event('beforeprint'));
+  const groups = region.querySelectorAll('.answer-print-table table');
+  assert.equal(groups.length, 6);
+  assert.ok(Array.from(groups).every(group => group.rows[0].cells.length <= 6 && group.rows[0].cells[0].textContent === 'Head 0'));
+  assert.equal(groups[5].rows[1].cells[4].textContent, 'Value 29');
+  window.dispatchEvent(new window.Event('afterprint'));
+  assert.equal(region.querySelectorAll('table').length, 1);
+  assert.equal(region.querySelector('.answer-print-source'), null);
+  assert.equal(region.querySelector('table').rows[1].cells[29].textContent, 'Value 29');
+});
+
 test("any escaped ASCII punctuation renders as itself, as CommonMark allows", t => {
   // Live: a break-even answer wrote "\$8,400 ÷ (\$28.00 − \$11.50)", and the
   // page showed every backslash because "$" was not an escapable character.

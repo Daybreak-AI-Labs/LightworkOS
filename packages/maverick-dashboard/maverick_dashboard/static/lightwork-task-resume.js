@@ -9,8 +9,12 @@
   const copy=(node,text,values)=>{if(window.LightworkI18n)window.LightworkI18n.set(node,text,values);else node.textContent=String(text||'').replace(/\{(\w+)\}/g,(whole,key)=>values&&Object.prototype.hasOwnProperty.call(values,key)?String(values[key]):whole);};
   const translated=text=>window.LightworkI18n?window.LightworkI18n.text(text):text;
   const money=value=>window.mvMoney?window.mvMoney(value):'$'+value;
+  const minutes=value=>Math.round(value/6)/10;
   const providerKinds=new Set(['provider_authentication','provider_rate_limit','provider_model_not_found','provider_unavailable','provider_connection','provider_configuration','provider_not_ready']);
   const reviewLabel=()=>{const card=document.getElementById('halt-card'),kind=card?.dataset.stopKind;return kind==='pilot_prepared'?'Review task start':providerKinds.has(kind)?'Review retry after checking AI':card?.dataset.resumeMode==='resume'?'Resume':'Try again';};
+  let stopping=false, waiting=false;
+  document.addEventListener('lightwork:task-stop-pending',event=>{stopping=event.detail.pending;});
+  document.addEventListener('lightwork:task-decisions',event=>{waiting=event.detail.waiting;if(waiting)form.hidden=true;});
   document.addEventListener('lightwork:task-stop-changed',()=>{if(!prepared&&!busy&&!uncertain&&!received)copy(button,reviewLabel());});
   if(window.LightworkI18n&&budget.max&&Number.isFinite(Number(budget.max))){const amount=money(Number(budget.max));budget.placeholder=window.LightworkI18n.text('Up to {amount}',{amount});const inherited=document.getElementById('halt-inherited-limit');if(inherited)copy(inherited,'Leave it empty to use your workspace’s spending limit of {amount}.',{amount});}
   const check=document.createElement('button');check.type='button';check.className='btn btn--ghost';copy(check,'Check restart receipt');check.hidden=true;form.appendChild(check);
@@ -36,7 +40,7 @@
   check.onclick=checkReceipt;
   copy(button,reviewLabel());
   form.addEventListener('submit',async event=>{
-    event.preventDefault();if(busy||received||button.disabled||!form.reportValidity())return;
+    event.preventDefault();if(stopping||waiting||busy||received||button.disabled||!form.reportValidity())return;
     if(!prepared&&pointer()){copy(message,'An earlier restart needs a receipt check before another attempt.');check.hidden=false;return;}
     busy=true;button.disabled=true;const raw=budget.value.trim(),limit=raw?Number(raw):null;
     try{
@@ -44,7 +48,10 @@
         const review=await request('/resume-review');if(review.blocked)throw new Error(review.blocked);
         if(review.context!==context)throw new Error('Account or workspace changed. Reopen this task.');
         prepared={operation_id:(window.mvNewId ? window.mvNewId() : crypto.randomUUID()).replace(/-/g,''),expected_context:context,expected_updated_at:review.expected_updated_at,expected_owner:review.expected_owner,max_dollars:limit};
-        copy(message,'{title}. {consequence} Reviewed attempt limit: {limit}. Select Confirm restart to authorize this attempt.',{title:review.title,consequence:translated(review.consequence),limit:limit===null?translated('Current workspace defaults'):money(limit)});
+        const spending=limit===null?review.default_max_dollars:limit;
+        copy(message,'{title}. {consequence} Spending limit: {limit}. Time limit: {time}.',{title:review.title,consequence:translated(review.consequence),
+          limit:Number.isFinite(spending)?money(spending):translated('Current workspace defaults'),
+          time:Number.isFinite(review.max_wall_seconds)?translatedTime(review.max_wall_seconds):translated('Current workspace defaults')});
         copy(button,'Confirm restart');return;
       }
       budget.disabled=true;remember(prepared.operation_id);check.hidden=false;copy(message,'Submitting the reviewed restart once.');
@@ -52,5 +59,8 @@
     }catch(error){copy(message,error.message);if(error.known&&!uncertain){prepared=null;forget();budget.disabled=false;copy(button,reviewLabel());}else if(prepared&&pointer()){uncertain=true;copy(button,'Retry same restart');copy(message,'Check its receipt or retry this exact request; no automatic retry will occur. {reason}',{reason:translated(error.message)});}}
     finally{busy=false;if(!received)button.disabled=false;}
   });
+  function translatedTime(seconds){const value=minutes(seconds);return window.LightworkI18n
+    ?window.LightworkI18n.text('{count} minutes',{count:window.LightworkI18n.number(value)})
+    :value+(value===1?' minute':' minutes');}
   if(pointer()){form.hidden=false;check.hidden=false;copy(message,'Checking the earlier restart receipt. No task will be started by this check.');checkReceipt();}
 }());

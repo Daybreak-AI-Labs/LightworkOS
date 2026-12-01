@@ -233,10 +233,13 @@ def _audit(event: str, **payload) -> None:
     for key in _RESERVED_AUDIT_KEYS:
         if key in payload:
             payload[f"fleet_{key}"] = payload.pop(key)
+    from .audit import AuditRefused, EventKind, record
+
     try:
-        from .audit import EventKind, record
         record(EventKind.LEARNING_UPDATE, agent="fleet_memory",
                fleet=event, **payload)
+    except AuditRefused:
+        raise
     except Exception:  # pragma: no cover -- audit never blocks the plane
         log.warning("fleet_memory: audit write failed for %r", event,
                     exc_info=True)

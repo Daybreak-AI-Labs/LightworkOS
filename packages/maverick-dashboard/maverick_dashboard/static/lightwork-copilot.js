@@ -440,10 +440,19 @@
     input.value = ''; note.textContent = 'Recent chat cleared from this tab. An earlier request may still finish, but its reply will not appear here.'; input.focus();
   });
 
-  function open() {
+  function canRestoreFocus(element) {
+    if (!element || !element.isConnected || element.disabled || element.closest('[hidden], [inert]')) return false;
+    for (var node = element; node.parentElement; node = node.parentElement) {
+      var parent = node.parentElement;
+      if (parent.tagName === 'DETAILS' && !parent.open && node.tagName !== 'SUMMARY') return false;
+    }
+    return !element.checkVisibility || element.checkVisibility({visibilityProperty:true});
+  }
+
+  function open(trigger) {
     generation += 1;
     expireRecent();
-    opener = document.activeElement;
+    opener = trigger;
     panel.hidden = false;
     fab.setAttribute("aria-expanded", "true");
     pageTriggers.forEach(function (trigger) { trigger.setAttribute("aria-expanded", "true"); });
@@ -456,8 +465,8 @@
 
   function close() {
     var destination = document.activeElement;
-    var nativeFocus = destination && destination !== document.body && destination !== fab &&
-      !panel.contains(destination) && destination.isConnected && !destination.closest('[hidden]') && !destination.disabled;
+    var nativeFocus = destination !== document.body && destination !== document.documentElement &&
+      !panel.contains(destination) && canRestoreFocus(destination);
     if (sending) note.textContent = "The earlier request may still finish on the server. Its reply will not appear after closing; sending again starts a new request.";
     generation += 1; sending = false; input.readOnly = false; sendButton.disabled = false; sendButton.removeAttribute('aria-busy');
     if (controller()) controller().release();
@@ -467,19 +476,19 @@
     panel.hidden = true;
     fab.setAttribute("aria-expanded", "false");
     pageTriggers.forEach(function (trigger) { trigger.setAttribute("aria-expanded", "false"); });
-    if (!nativeFocus && opener && opener.isConnected && typeof opener.focus === "function") opener.focus();
+    if (!nativeFocus) (canRestoreFocus(opener) ? opener : fab).focus();
   }
 
-  fab.addEventListener("click", function () { panel.hidden ? open() : close(); });
+  function toggle(event) {
+    if (!panel.hidden) { close(); return; }
+    if (document.body.classList.contains("cs-drawer-open")) document.getElementById("cs-menu-close")?.click();
+    if (document.body.classList.contains("nav-open")) document.getElementById("nav-toggle")?.click();
+    open(event.currentTarget);
+  }
+  fab.addEventListener("click", toggle);
   fab.dataset.copilotReady = "true";   // lightwork-ui.js stops holding its clicks
   pageTriggers.forEach(function (trigger) {
-    trigger.addEventListener("click", function () {
-      if (document.body.classList.contains("cs-drawer-open")) {
-        var closeMenu = document.getElementById("cs-menu-close");
-        if (closeMenu) closeMenu.click();
-      }
-      panel.hidden ? open() : close();
-    });
+    trigger.addEventListener("click", toggle);
   });
   closeButton.addEventListener("click", close);
   document.addEventListener("keydown", function (event) {

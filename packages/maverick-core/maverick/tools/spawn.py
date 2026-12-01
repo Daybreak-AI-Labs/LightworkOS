@@ -396,8 +396,9 @@ def _record_swarm_disagreement(parent: Agent, children: list, results: list) -> 
         f"high swarm disagreement ({entropy:.3f}); escalating FINAL "
         "verification to the cross-family ensemble",
     )
-    try:  # tamper-evident record of the escalation; never block
-        from ..audit import EventKind, record
+    from ..audit import AuditRefused, EventKind, record
+
+    try:  # tamper-evident record of the escalation; never swallow refusal
         record(
             EventKind.AUTONOMY_ESCALATED,
             agent=parent.name,
@@ -405,6 +406,8 @@ def _record_swarm_disagreement(parent: Agent, children: list, results: list) -> 
             disagreement=round(entropy, 4),
             answers=len(finals),
         )
+    except AuditRefused:
+        raise
     except Exception:  # pragma: no cover -- audit must never break the loop
         pass
     return True

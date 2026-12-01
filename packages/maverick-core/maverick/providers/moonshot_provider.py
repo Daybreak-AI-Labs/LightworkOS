@@ -37,7 +37,14 @@ class MoonshotClient(_GatewayClient):
         "kimi-k3.1-pro": 1.0, "kimi-k3.1-pro-highspeed": 1.0, "kimi-k3": 1.0,
     }
 
-    def __init__(self, api_key: str | None = None, base_url: str | None = None, *, environment=None):
+    def __init__(
+        self,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        *,
+        default_headers: dict[str, str] | None = None,
+        environment=None,
+    ):
         env = os.environ if environment is None else environment
         key = api_key or env.get("MOONSHOT_API_KEY")
         url = base_url or env.get("MOONSHOT_BASE_URL") or "https://api.moonshot.ai/v1"
@@ -45,5 +52,6 @@ class MoonshotClient(_GatewayClient):
             api_key=key,
             base_url=url,
             allow_openai_env_fallback=False,
+            default_headers=default_headers,
             environment=environment,
         )
