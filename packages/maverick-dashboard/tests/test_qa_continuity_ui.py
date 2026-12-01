@@ -1,6 +1,7 @@
 """Focused regression contracts for the QA continuity/UI remediation."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -117,7 +118,8 @@ def test_goal_destructive_actions_and_attachment_failures_recover():
     assert "cgErr(r, 'stop the task')" in source
     assert "The stop response was lost. Checking task state" in source
     assert "openPollingFallback(true)" in source
-    assert "if (!accepted) cancelBtn.disabled = false" in source
+    assert re.search(r"cgCopy\(actionMsg,cgErr\(r, 'stop the task'\)\);\s*"
+                     r"showStopPending\(false\);\s*pollQuestions\(\);\s*pollApprovalWait\(\);", source)
     sharing = (TEMPLATES.parent / "static" / "lightwork-deliverable-sharing.js").read_text(encoding="utf-8")
     assert "mvConfirm" in sharing
     assert "window.mvRenderError(status, error, 'revoke this link'); button.disabled = denied" in sharing

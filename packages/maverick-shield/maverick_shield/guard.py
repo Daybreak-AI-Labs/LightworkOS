@@ -70,11 +70,11 @@ def _collect_arg_strings(value: Any, keys: bool = True) -> list[str]:
 
 
 try:  # pragma: no cover
-    from agent_shield import AgentShield
+    from agent_shield import AgentShield  # type: ignore[import-not-found]
     _HAVE_SDK = True
 except ImportError:
     _HAVE_SDK = False
-    AgentShield = None  # type: ignore
+    AgentShield = None
 
 # Emit the "SDK not installed" advisory at most once per process (a Shield is
 # constructed on every goal run / chat turn, which would otherwise spam it).
@@ -136,7 +136,7 @@ class Shield:
         scan_input: bool = True,
         scan_tool_calls: bool = True,
         scan_output: bool = True,
-        constitution: list | None = None,
+        constitution: list[Any] | None = None,
         fail_closed: bool = False,
     ):
         # Normalize: profile/threshold/backend come from user-typed TOML, and
@@ -400,7 +400,7 @@ class Shield:
         return ShieldVerdict(allowed=False, severity=severity, reasons=reasons,
                              scan_error=verdict.scan_error)
 
-    def scan_tool_call(self, tool_name: str, args: dict) -> ShieldVerdict:
+    def scan_tool_call(self, tool_name: str, args: dict[str, Any]) -> ShieldVerdict:
         if not self._scan_tool_calls_enabled:
             return self._disabled_verdict("tool calls")
         # Scan the raw string leaves of ``args`` rather than ``repr(args)``.

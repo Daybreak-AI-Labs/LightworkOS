@@ -37,7 +37,7 @@ def test_from_gpt_5_4_tool_calls_ask_for_no_reasoning_up_front(model, thinking_b
     assert request["reasoning_effort"] == "none"
     # Without tools the requested reasoning is unchanged.
     plain = client._build_kwargs("system", [], None, 500, model, 1_000)
-    assert plain.get("reasoning_effort") == ("low" if model.startswith("gpt-5") else None)
+    assert plain.get("reasoning_effort") == "low"
 
 
 def test_cap_keeps_registration_priority_before_cache_sort(monkeypatch):

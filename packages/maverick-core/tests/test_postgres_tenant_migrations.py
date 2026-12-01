@@ -360,6 +360,33 @@ def test_goal_decoder_keeps_owner_and_execution_principal_distinct(monkeypatch):
     assert goal.execution_principal == "agent:worker"
 
 
+def test_postgres_task_reads_keep_the_file_revision_cutoff(monkeypatch):
+    world = pg.PostgresWorldModel.__new__(pg.PostgresWorldModel)
+    row = (7, None, "File result", "", "done", 1.0, 4.0, None, "Saved", "user:owner",
+           "", "", None, False, 3.0)
+
+    class Cursor:
+        def execute(self, statement, _params):
+            assert "completed_at" in statement
+            self.rows = [(*row, 12, 17) if "alert_state_revision" in statement else row]
+
+        def fetchone(self):
+            return self.rows[0]
+
+        def fetchall(self):
+            return self.rows
+
+    @contextmanager
+    def transaction():
+        yield Cursor()
+
+    monkeypatch.setattr(world, "_tx", transaction)
+    assert world.get_goal(7).completed_at == 3.0
+    assert world.get_goals([7])[7].completed_at == 3.0
+    [(goal, state_revision, result_revision)] = world.personal_alert_goals("user:owner", since=0)
+    assert (goal.completed_at, state_revision, result_revision) == (3.0, 12, 17)
+
+
 def test_rate_events_migration_adds_table():
     joined = "\n".join(dict(pg.MIGRATIONS)[19])
     assert "CREATE TABLE IF NOT EXISTS rate_events" in joined

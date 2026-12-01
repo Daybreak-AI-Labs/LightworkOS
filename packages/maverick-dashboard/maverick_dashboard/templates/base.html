@@ -49,12 +49,14 @@
   <link rel="icon" href="{{ asset('daybreak-logo.jpg') }}" />
   <link rel="apple-touch-icon" href="{{ asset('daybreak-logo.jpg') }}" />
 </head>
-<body class="{% if practice_mode %}is-practice {% endif %}theme-{{ theme or 'dark' }} font-{{ font or 'default' }} density-{{ density or 'comfortable' }} glass-{{ glass or 'off' }}" data-global-admin="{{ '1' if viewer_global_admin else '0' }}">
+<body class="{% if request and request.url.path in ('/notifications', '/goals', '/approvals', '/account/api-keys', '/settings', '/settings/all', '/connections', '/help') %}working-shell {% endif %}{% if practice_mode %}is-practice {% endif %}theme-{{ theme or 'dark' }} font-{{ font or 'default' }} density-{{ density or 'comfortable' }} glass-{{ glass or 'off' }}" data-global-admin="{{ '1' if viewer_global_admin else '0' }}">
   {# The skip link is the first keyboard stop on every page. #}
   <a class="skip-link" href="#content"{% if lang and page_lang and lang != page_lang %} lang="{{ lang }}"{% endif %}>{{ t('chrome.skip_to_content') }}</a>
   {% if lang and lang != 'en' %}<aside class="locale-coverage" aria-label="{{ ut('Translation coverage') }}" lang="{{ ul('Translation coverage') }}">{{ ui('Some controls are translated. Other sections remain in English. These draft translations need language and consequence-copy review.') }} {{ ui('User-written content is kept in its original language.') }}</aside>{% endif %}
   {% include "_icon_sprite.html" %}
-  <header class="topbar">
+  {% set _page_personal = nav_personal() if nav_personal is defined and nav_personal else none %}
+  {% set _page_pin = _page_personal and _page_personal.current %}
+  <header class="topbar shell-header">
     <button type="button" class="topbar__menu" id="nav-toggle"
             aria-label="{{ ut('Toggle sidebar') }}" lang="{{ ul('Toggle sidebar') }}" aria-expanded="false" aria-controls="sidebar">
       <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
@@ -68,39 +70,12 @@
       </span>
       <span class="brand__name">Lightwork</span>
     </a>
-    <span class="topbar__controls">
-      {% if can_halt %}
-      {# #halt-label becomes a polite live region only after the first status
-         read (lightwork-ui.js), so loading a page never announces it. #}
-      <a href="#" id="halt-pill" class="halt-pill" role="button" data-can-halt="true" aria-label="{{ ut('Emergency stop: stop or resume work') }}" lang="{{ ul('Emergency stop: stop or resume work') }}">
-        <span class="dot" aria-hidden="true"></span>
-        <span id="halt-label">{{ ui('checking') }}</span>
-      </a>
-      {% else %}
-      {# A plain status, not a control: aria-label is not allowed on a <span>,
-         so the explanation is visually hidden text that is read with it. #}
-      <span id="halt-pill" class="halt-pill" data-can-halt="false" aria-disabled="true"
-            title="{{ ut('You do not have permission to stop or resume this work.') }}">
-        <span class="dot" aria-hidden="true"></span>
-        <span class="sr-only" lang="{{ ul('Emergency stop status. Halt permission is required to change it.') }}">{{ ut('Emergency stop status. Halt permission is required to change it.') }}</span>
-        <span id="halt-label">{{ ui('checking') }}</span>
-      </span>
-      {% endif %}
-      {% if show_settings_link is not defined or show_settings_link %}
-      <a class="iconbtn" href="/settings" aria-label="{{ ut('Settings') }}" title="{{ ut('Settings') }}" lang="{{ ul('Settings') }}">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><use href="#i-settings"></use></svg>
-      </a>
-      {% endif %}
-      {% if show_personal_notifications %}
-      <a class="iconbtn iconbtn--notifications personal-notification-link" id="personal-notification-link" href="/notifications"
-         data-enabled="{{ 'true' if personal_notifications_enabled else 'false' }}"
-         aria-label="Your notifications" title="Your notifications">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><use href="#i-bell"></use></svg>
-        <span class="notification-count" id="personal-notification-count" aria-hidden="true" hidden></span>
-      </a>
-      {% endif %}
-      {% include "_topbar_utilities.html" %}
-    </span>
+    <a class="shell-header__context shell-header__workspace" href="/workspace/tenant" aria-label="{{ ut('Workspace') }}{% if workspace_tenant_name %}: {{ workspace_tenant_name }}{% endif %}">
+      {% if workspace_tenant_name %}<bdi lang="und" dir="auto" data-user-content>{{ workspace_tenant_name }}</bdi>{% else %}{{ ui('Main workspace') }}{% endif %}
+    </a>
+    <div class="topbar__controls shell-header__actions">
+      {% include "_shell_actions.html" %}
+    </div>
   </header>
   <div class="nav-backdrop" id="nav-backdrop"></div>
   <aside class="sidebar" id="sidebar">
@@ -137,21 +112,6 @@
     {% include "_halt_banner.html" %}
     {% include "_practice_banner.html" %}
     {% include "_service_status_banner.html" %}{% if nav_mode == 'areas' %}{% include "_area_nav.html" %}{% else %}{% include "_where_crumbs.html" %}{% endif %}
-    {# The page's own tools: its documentation, and pinning it to the
-       sidebar (only on a page the person may open, when they can pin). #}
-    {% set _page_personal = nav_personal() if nav_personal is defined and nav_personal else none %}
-    {% set _page_pin = _page_personal and _page_personal.current %}
-    {% if docs_learn_more or _page_pin %}
-    <div class="page-tools">
-    {% if docs_learn_more %}
-    <p class="page-docs"><a href="{{ docs_learn_more.url }}" target="_blank" rel="noopener noreferrer">Learn more about {{ docs_learn_more.label }} in the documentation<span class="sr-only"> (opens in a new tab)</span></a></p>
-    {% endif %}
-    {% if _page_pin %}
-    <button type="button" class="btn btn--ghost page-pin" id="page-pin-toggle" data-nav-pin-toggle="{{ _page_personal.current }}"
-            aria-pressed="{{ 'true' if _page_personal.current_pinned else 'false' }}"><svg class="page-pin__icon" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M9.6 2.4 13.6 6.4 11.4 7.2 8.8 9.8l.4 3.2-6.2-6.2 3.2.4 2.6-2.6z"/><path d="M5.6 10.4 2.6 13.4" stroke-linecap="round"/></svg>{{ ui('Pin to sidebar') }}</button>
-    {% endif %}
-    </div>
-    {% endif %}
     {% block content %}{% endblock %}
   </main>
   <footer>
@@ -188,7 +148,7 @@
       </div>
     </form>
   </dialog>
-  {% include "_copilot.html" %}
+  {% with copilot_in_topbar=true %}{% include "_copilot.html" %}{% endwith %}
   <script src="{{ asset('lightwork-ui.js') }}"></script>
   {% include "_journey_i18n_scripts.html" %}
   <script src="{{ asset('lightwork-draft-recovery.js') }}" defer></script>

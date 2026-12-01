@@ -1,8 +1,5 @@
-/* Recovery uses the existing encrypted, account/workspace-bound draft service.
-   The page renders the recovery wrapper, a placeholder for the panel and the
-   note around each composer (_composer_recovery.html). This script only fills
-   them in: it never moves the composer, so a focused message box keeps focus
-   and nothing around it shifts once the page has painted. */
+/* The encrypted recovery service is account and workspace bound. Chat shows
+   its controls when there is a copy to review or recovery needs attention. */
 (function () {
   'use strict';
   function showNote(note, which) {
@@ -17,7 +14,7 @@
     document.querySelectorAll('form[action="/chat/send"], #answer-form').forEach(function (form) {
       if (form.dataset.draftReady) return;
       form.dataset.draftReady = 'true';
-      var fields = Array.from(form.querySelectorAll('[name="title"], [name="description"], [name="message"], [name="connection_references"], [name="task_model"], [name="task_effort"], [name="domain"], [name="max_dollars"], [name="max_minutes"]'));
+      var fields = Array.from(form.querySelectorAll('[name="title"], [name="description"], [name="message"], [name="authoring_kind"], [name="connection_references"], [name="task_model"], [name="task_effort"], [name="domain"], [name="max_dollars"], [name="max_minutes"]'));
       var sent = false;
       function read() {
         var value = {};
@@ -30,7 +27,7 @@
         var note = host.querySelector('[data-draft-note]');
         var placeholder = host.querySelector('[data-draft-panel]');
         form.mvRecovery = window.mvDraftRecovery.create({host: host,
-          compact: true, information: note,
+          compact: true, attentionOnly: true, information: note,
           key: 'chat-composer:' + new URL(form.action).pathname, read: read,
           restore: function (draft) {
             fields.forEach(function (field) {
@@ -53,7 +50,7 @@
         }
       }
       window.addEventListener('beforeunload', function (event) {
-        if (!sent && fields.some(function (field) { return field.name!=="connection_references" && field.value.trim(); })) {
+        if (!sent && fields.some(function (field) { return !["connection_references", "authoring_kind"].includes(field.name) && field.value.trim(); })) {
           event.preventDefault(); event.returnValue = '';
         }
       });

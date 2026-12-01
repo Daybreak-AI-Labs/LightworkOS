@@ -56,7 +56,8 @@ test('each alert shows why, what and by when, and mutes from the alert with an u
   const doc = dom.window.document;
   const article = doc.querySelector('#personal-notification-items article');
   assert.equal(article.querySelector('a').getAttribute('href'), '/chat/goal/3#question-panel');
-  assert.equal(article.querySelector('.personal-alert__why .badge').textContent, 'You started this task');
+  assert.equal(article.querySelector('.personal-alert__status .badge').textContent, 'Needs your answer');
+  assert.equal(article.querySelector('.personal-alert__why').textContent, 'You started this task');
   assert.match(article.querySelector('.personal-alert__next').textContent,
     /Answer the agent's question so the task can continue\. The task waits until you answer\. Asked 10 minutes ago\./);
   const buttons = Array.from(article.querySelectorAll('button')).map(b => b.textContent);
@@ -123,19 +124,24 @@ test('a task waiting on your answer can be stopped from its alert in one action'
   const item = {id:'c'.repeat(64), title:'Quarterly review', href:'/chat/goal/3#question-panel', label:'Needs your answer', category:'needs-decision',
     reason:'You started this task', action:"Answer the agent's question so the task can continue", due_at:null,
     due_label:'Due', no_due:'The task waits until you answer', waiting_since:1, goal_id:3, seen_at:null};
-  const finished = {...item, id:'d'.repeat(64), category:'completed', label:'Finished'};
+  const finished = {...item, id:'d'.repeat(64), category:'completed', label:'Finished', href:'/chat/goal/4#answer-panel'};
   const base = {context:'same-account', revision:'a'.repeat(64), checked_at:1, delivery_note:'Ready', tasks:[{id:3,title:'Quarterly review'}],
     projects:[], private_delivery:{note:'Ready', channels:[]}};
   const calls = [];
   dom.window.fetch = async (url, options) => {
     calls.push([String(url), options && options.method]);
     if (String(url).endsWith('/cancel')) return {ok:true, status:204, json:async()=>({})};
-    return {ok:true, json:async()=>({...base, items:[item, finished], preferences:prefs})};
+    return {ok:true, json:async()=>({...base, items:[finished, item], preferences:prefs})};
   };
   dom.window.setInterval = () => 1; dom.window.clearInterval = () => {};
   dom.window.eval(fs.readFileSync(path.resolve(__dirname,'../../maverick_dashboard/static/lightwork-personal-notifications.js'),'utf8'));
   await settle();
-  const [waiting, done] = dom.window.document.querySelectorAll('#personal-notification-items article');
+  const doc = dom.window.document;
+  assert.deepEqual(Array.from(doc.querySelectorAll('#personal-notification-items h2'), h => h.textContent),
+    ['Needs attention', 'Recent activity']);
+  const [waiting, done] = doc.querySelectorAll('#personal-notification-items article');
+  assert.equal(waiting.querySelector('a').getAttribute('href'), '/chat/goal/3#question-panel');
+  assert.equal(done.querySelector('a').getAttribute('href'), '/chat/goal/4#answer-panel');
   assert.deepEqual(Array.from(done.querySelectorAll('button')).map(b => b.textContent), ['Mark seen', 'Mute this task']);
   const stop = Array.from(waiting.querySelectorAll('button')).find(b => b.textContent === 'Stop task');
   assert.ok(stop, 'Stop task is offered on the waiting task');

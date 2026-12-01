@@ -24,7 +24,7 @@ def test_goal_page_renders_artifacts(tmp_path, monkeypatch):
     w.add_artifact(gid, "table", "Cash forecast", "| Week | Net |\n| --- | --- |\n| W1 | 300 |")
     w.add_artifact(gid, "markdown", "Variance memo", "# Memo\n\nNet up 50.")
     t = client.get(f"/chat/goal/{gid}").text
-    assert 'class="artifacts"' in t
+    assert re.search(r'<details\b[^>]*class="[^"]*\bartifacts\b[^"]*"[^>]*>', t)
     assert "Cash forecast" in t and "Variance memo" in t
     assert '<table class="deliverable__table">' in t   # table artifact -> grid
     assert re.search(r"<td\b[^>]*>300</td>", t)

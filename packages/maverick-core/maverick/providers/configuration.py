@@ -24,12 +24,12 @@ CAPABILITIES = MappingProxyType({
     "vertex": ProviderCapabilities(frozenset({
         "base_url", "default_headers", "project_id", "region", "model_id",
     })),
-    **{name: ProviderCapabilities(_COMMON) for name in (
+    **{name: ProviderCapabilities(_HEADERS) for name in (
         "moonshot", "xai", "gemini", "deepseek", "openrouter", "openai_compatible",
     )},
     # Self-hosted: price_per_mtok ("free" or [input, output] USD) prices a
     # server on a public address; see budget._self_hosted_quote.
-    **{name: ProviderCapabilities(_COMMON | {"price_per_mtok"}) for name in (
+    **{name: ProviderCapabilities(_HEADERS | {"price_per_mtok"}) for name in (
         "ollama", "tgi", "vllm",
     )},
     "codex_cli": ProviderCapabilities(frozenset({
@@ -50,7 +50,7 @@ class ProviderConfig:
     fingerprint: str
     adapter_options: tuple[tuple[str, str | float], ...] = ()
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         for field in ("default_headers", "provider_environment", "adapter_options"):
             object.__setattr__(self, field, tuple(tuple(pair) for pair in getattr(self, field)))
 
@@ -64,7 +64,7 @@ class ProviderConfig:
         return dict(self.adapter_options)
 
 
-def validate_fields(provider: str, values) -> None:
+def validate_fields(provider: str, values: object) -> None:
     capability = CAPABILITIES.get(provider)
     if capability is None:
         raise ValueError(f"unknown provider {provider!r}. Available: " + ", ".join(CAPABILITIES))
@@ -103,7 +103,7 @@ def canonical_headers(value: object) -> tuple[tuple[str, str], ...]:
     return tuple(sorted(headers.items(), key=lambda item: item[0].casefold()))
 
 
-def adapter_options(provider: str, config: dict) -> tuple[tuple[str, str | float], ...]:
+def adapter_options(provider: str, config: dict[str, object]) -> tuple[tuple[str, str | float], ...]:
     if provider != "codex_cli":
         return ()
     import math
@@ -118,11 +118,13 @@ def adapter_options(provider: str, config: dict) -> tuple[tuple[str, str | float
                 options[name] = value
     value = config.get("timeout_seconds")
     if value is not None:
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            raise ValueError("providers.codex_cli.timeout_seconds must be finite and positive")
         try:
             timeout = float(value)
         except (ValueError, TypeError):
             raise ValueError("providers.codex_cli.timeout_seconds must be finite and positive") from None
-        if isinstance(value, bool) or not math.isfinite(timeout) or timeout <= 0:
+        if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("providers.codex_cli.timeout_seconds must be finite and positive")
         options["timeout_seconds"] = timeout
     return tuple(sorted(options.items()))

@@ -175,7 +175,7 @@ def _saved_response(record: dict, context: str):
 
 
 @router.get("/commitment-reviews")
-async def page(request: Request):
+def page(request: Request):
     from .app import templates
 
     require_permission(request, "operate")

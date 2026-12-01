@@ -35,6 +35,9 @@
     var s = norm(status);
     if (s === 'blocked' && ['specialist_setup', 'specialist_needs_web_search', 'specialist_needs_connection'].indexOf(stopKind) >= 0) return "Can't start";
     if (s === 'blocked' && STOPPED_KINDS.indexOf(stopKind) >= 0) return 'Stopped';
+    if (s === 'blocked' && stopKind === 'decision_waiting') return 'Waiting for your decision';
+    if (s === 'blocked' && stopKind === 'question_waiting') return 'Waiting for your answer';
+    if (WORKING[s] && stopKind === 'approval_waiting') return 'Waiting for approval';
     return Object.prototype.hasOwnProperty.call(LABELS, s) ? LABELS[s] : '';
   }
 
@@ -72,7 +75,8 @@
       span = doc.createElement('span');
       span.id = 'chat-status-' + (link.getAttribute('data-conversation-root') || String(Number(goalId)));
       item.appendChild(span);
-      link.setAttribute('aria-describedby', span.id);
+      var hint = link.getAttribute('aria-describedby');
+      link.setAttribute('aria-describedby', hint ? span.id + ' ' + hint : span.id);
     }
     span.className = 'cs-list__status cs-list__status--' + norm(status);
     setText(span, text);

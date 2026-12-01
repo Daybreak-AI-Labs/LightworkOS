@@ -38,8 +38,8 @@ def test_forecast_goal_renders_as_a_deliverable_grid(tmp_path, monkeypatch):
     assert "FP&amp;A analyst" in t and "fpa_analyst" not in t
     # The result is a real table, not a <pre> dump.
     assert '<table class="deliverable__table">' in t
-    assert "<th scope=\"col\">Week</th>" in t
-    assert "<td>1,200</td>" in t
+    assert "Week" in element_texts(t, "th", {"scope": "col"})
+    assert "1,200" in element_texts(t, "td")
 
 
 def test_generic_goal_keeps_plain_prose(tmp_path, monkeypatch):

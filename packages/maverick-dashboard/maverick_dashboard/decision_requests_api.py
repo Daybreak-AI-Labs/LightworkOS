@@ -15,7 +15,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from maverick import decision_requests as dr
 from pydantic import BaseModel, ConfigDict, Field
 
-from .auth import caller_principal, has_permission, require_permission
+from .auth import assert_goal_access, caller_principal, has_permission, require_permission
 
 router = APIRouter(tags=["decisions"])
 log = logging.getLogger(__name__)
@@ -47,14 +47,19 @@ def _row(decision: dr.Decision, who: str, admin: bool, world) -> dict[str, Any]:
             "restart_note": dr.restart_note(world.get_goal(decision.goal_id), world)}
 
 
-def visible(request: Request, world=None) -> list[dr.Decision]:
+def visible(request: Request, world=None, *, goal_id: int | None = None) -> list[dr.Decision]:
     """Open decisions this person may read: their own runs', or every one in
     the workspace for an administrator. Expired ones are settled first."""
     require_permission(request, "operate")
     world = world if world is not None else _world()
+    if goal_id is not None:
+        goal = world.get_goal(goal_id)
+        if goal is None:
+            raise HTTPException(404, "This task is unavailable.")
+        assert_goal_access(request, goal)
     dr.expire_due(world)
     who, admin = actor(request), is_admin(request)
-    return dr.list_open(world, requested_by=None if admin else who)
+    return dr.list_open(world, requested_by=None if admin else who, goal_id=goal_id)
 
 
 def waiting_count(request: Request, world=None) -> int:
@@ -134,11 +139,11 @@ def outcome_message(outcome: dict[str, Any]) -> str:
 
 
 @router.get("/decisions")
-def list_decisions(request: Request, response: Response) -> dict:
+def list_decisions(request: Request, response: Response, goal_id: int | None = None) -> dict:
     """Open decisions this person can read, each saying whether they can answer."""
     response.headers["Cache-Control"] = "private, no-store"
     world = _world()
-    rows = visible(request, world)
+    rows = visible(request, world, goal_id=goal_id)
     who, admin = actor(request), is_admin(request)
     return {"decisions": [_row(d, who, admin, world) for d in rows]}
 

@@ -409,25 +409,44 @@ async def test_anthropic_complete_async_streams_when_asked(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_llm_forwards_on_delta_only_to_anthropic(monkeypatch):
+async def test_llm_forwards_on_delta_to_supporting_providers(monkeypatch):
     from maverick.llm import LLM
 
-    class _Client:
+    class _StreamingClient:
         CACHE_READ_MULT = None
+
         def __init__(self):
             self.kwargs = None
+
         async def complete_async(self, **kwargs):
             self.kwargs = kwargs
             return LLMResponse(text="ok", thinking=None, tool_calls=[], stop_reason="end_turn")
 
-    clients: dict[str, _Client] = {}
-    monkeypatch.setattr(LLM, "_get_client", lambda self, provider: clients.setdefault(provider, _Client()))
+    class _BufferedOnlyClient:
+        CACHE_READ_MULT = None
+
+        def __init__(self):
+            self.called = False
+
+        async def complete_async(self, system, messages, tools=None, budget=None, max_tokens=4096,
+                                 thinking_budget=None, model=None):
+            self.called = True
+            return LLMResponse(text="ok", thinking=None, tool_calls=[], stop_reason="end_turn")
+
+    clients: dict[str, object] = {
+        "anthropic": _StreamingClient(),
+        "openai": _StreamingClient(),
+        "ollama": _BufferedOnlyClient(),
+    }
+    monkeypatch.setattr(LLM, "_get_client", lambda self, provider: clients[provider])
     llm = LLM()
     cb = lambda _t: None  # noqa: E731
     await llm.complete_async("s", [{"role": "user", "content": "hi"}], model="anthropic:claude-sonnet-4-6", on_delta=cb)
     assert clients["anthropic"].kwargs.get("on_delta") is cb
     await llm.complete_async("s", [{"role": "user", "content": "hi"}], model="openai:gpt-5.5", on_delta=cb)
-    assert "on_delta" not in clients["openai"].kwargs
+    assert clients["openai"].kwargs.get("on_delta") is cb
+    await llm.complete_async("s", [{"role": "user", "content": "hi"}], model="ollama:llama3.3:70b", on_delta=cb)
+    assert clients["ollama"].called is True
 
 
 def test_failover_attempt_starts_a_fresh_preview():

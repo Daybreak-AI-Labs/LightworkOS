@@ -42,7 +42,7 @@ def create_trust_receipts_page_router(templates: Jinja2Templates) -> APIRouter:
     router = APIRouter(tags=["trust-receipts-console"])
 
     @router.get(PAGE_PATH, response_class=HTMLResponse, include_in_schema=False)
-    async def console(request: Request) -> HTMLResponse:
+    def console(request: Request) -> HTMLResponse:
         # The whole surface is audit-gated, like /audit and the API it drives.
         require_permission(request, "audit")
         if any(key not in {"theme", "density", "font", "lang"} for key in request.query_params):

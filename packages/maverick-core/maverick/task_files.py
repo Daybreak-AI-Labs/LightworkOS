@@ -19,7 +19,7 @@ import json
 import logging
 import os
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -47,6 +47,14 @@ class TaskFile:
     sha256: str
     size: int
     saved_at: float
+    revision: int = 0
+    delivered: bool = False
+
+
+@dataclass(frozen=True)
+class FinalAttachment:
+    id: int
+    sha256: str
 
 
 def iter_goal_events(world, goal_id: int):
@@ -95,11 +103,11 @@ def record(world, goal_id, workdir, target, *, delivered: bool = False) -> TaskF
     if delivered:
         entry["delivered"] = True
     try:
-        world.append_event(goal_id, EVENT_AGENT, EVENT_KIND, json.dumps(entry, sort_keys=True))
+        revision = world.append_event(goal_id, EVENT_AGENT, EVENT_KIND, json.dumps(entry, sort_keys=True))
     except Exception:  # noqa: BLE001 -- the write itself already succeeded
         log.warning("could not record task file %s for goal #%s", relative, goal_id, exc_info=True)
         return None
-    return TaskFile(0, Path(relative).name, relative, str(root), digest, size, time.time())
+    return TaskFile(0, Path(relative).name, relative, str(root), digest, size, time.time(), revision, delivered)
 
 
 _DRAFTS = (".md", ".markdown", ".txt")
@@ -143,22 +151,33 @@ def _drafts(keys: list[tuple[str, str]], delivered: set[tuple[str, str]]) -> set
     return {(workdir, path) for workdir, path in keys if (workdir, path) not in delivered and draft(workdir, path)}
 
 
-def files_for(world, goal_id: int) -> list[TaskFile]:
-    """The files this goal saved, the newest record of each path, in the order
-    they were first saved. A Markdown draft or plan of a document it also
-    saved, or a helper script beside one, is left out unless it was handed
-    over with ``deliver_file``."""
+def output_files(world, goal_id: int, *, completed_at: float | None = None) -> tuple[list[TaskFile], FinalAttachment | None]:
+    """Project the file revisions at completion and any explicit later correction.
+
+    A regular workspace write after completion cannot replace an offered file.
+    A human may explicitly select an attachment in a saved result edit.
+    """
     latest: dict[tuple[str, str], TaskFile] = {}
     order: list[tuple[str, str]] = []
     delivered: set[tuple[str, str]] = set()
+    final: FinalAttachment | None = None
     for event in iter_goal_events(world, goal_id):
         if event.kind != EVENT_KIND or event.agent != EVENT_AGENT:
             continue
         try:
             entry = json.loads(event.content)
+            if not isinstance(entry, dict):
+                continue
+            if "final_attachment" in entry:
+                if completed_at is not None and entry.get("completed_at") == completed_at:
+                    selected = entry["final_attachment"]
+                    final = FinalAttachment(int(selected["id"]), str(selected["sha256"])) if selected else None
+                continue
+            if completed_at is not None and event.ts > completed_at:
+                continue
             key = (str(entry["workdir"]), str(entry["path"]))
             item = TaskFile(0, Path(key[1]).name, key[1], key[0], str(entry["sha256"]),
-                            int(entry["size"]), float(event.ts))
+                            int(entry["size"]), float(event.ts), int(event.id), entry.get("delivered") is True)
         except (ValueError, KeyError, TypeError):
             continue
         if key not in latest:
@@ -166,20 +185,25 @@ def files_for(world, goal_id: int) -> list[TaskFile]:
                 continue
             order.append(key)
         latest[key] = item
-        if entry.get("delivered") is True:
+        if item.delivered:
             delivered.add(key)
     drafts = _drafts(order, delivered)
     kept = [key for key in order if key not in drafts]
-    return [TaskFile(n, *_fields(latest[key])) for n, key in enumerate(kept, 1)]
+    return [replace(latest[key], number=n) for n, key in enumerate(kept, 1)], final
 
 
-def _fields(item: TaskFile) -> tuple:
-    return (item.name, item.path, item.workdir, item.sha256, item.size, item.saved_at)
+def files_for(world, goal_id: int) -> list[TaskFile]:
+    """Latest saved workspace files in first-save order, for task tools."""
+    return output_files(world, goal_id)[0]
 
 
-def read_for_download(world, goal_id: int, number: int) -> tuple[TaskFile, bytes]:
+def read_for_download(world, goal_id: int, number: int, *, completed_at: float | None = None,
+                      revision: int | None = None) -> tuple[TaskFile, bytes]:
     """The bytes of file ``number`` exactly as this goal saved them."""
-    found = next((f for f in files_for(world, goal_id) if f.number == number), None)
+    files, _ = output_files(world, goal_id, completed_at=completed_at)
+    found = next((f for f in files if f.number == number), None)
+    if revision is not None and (found is None or found.revision != revision):
+        raise TaskFileUnavailable("The saved file revision is unavailable. Open the task to see its current files.")
     if found is None:
         raise TaskFileUnavailable("This task has no such file.")
     root = Path(found.workdir)

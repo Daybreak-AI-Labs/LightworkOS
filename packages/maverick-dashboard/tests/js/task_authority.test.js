@@ -10,13 +10,14 @@ const html = fs.readFileSync(path.resolve(__dirname, "../../maverick_dashboard/t
 function fixture(initial = true) {
   const callbacks = {}, focus = {}, root = {dataset: {operate: initial ? "1" : "0", goal: "1"}, textContent: ""};
   const control = {tagName: "SELECT", dataset: initial ? {} : {permissionDisabled: "1"}, disabled: !initial, value: "draft project", closest: () => control};
-  const state = {allowed: initial, reason: "", calls: 0, selectors: ""};
+  const state = {allowed: initial, reason: "", calls: 0, selectors: "", events: []};
   const form = {matches: selector => selector.includes(".goal-project"), requestSubmit() { state.submitted = (state.submitted || 0) + 1; }};
-  const document = {hidden: false, body: {}, getElementById: () => root, querySelectorAll: selector => { state.selectors = selector; return [control]; }, addEventListener: (name, callback) => { callbacks[name] = callback; }};
+  const document = {hidden: false, body: {}, getElementById: () => root, querySelectorAll: selector => { state.selectors = selector; return [control]; }, addEventListener: (name, callback) => { callbacks[name] = callback; }, dispatchEvent: event => state.events.push(event)};
   class Observer { constructor(callback) { state.mutate = callback; } observe() {} }
+  class CustomEvent { constructor(type, {detail}) { this.type = type; this.detail = detail; } }
   const fetch = async () => { state.calls += 1; return {ok: true, json: async () => ({can_operate: state.allowed, reason: state.reason})}; };
   vm.runInNewContext(source, {document, window: {addEventListener: (name, callback) => { focus[name] = callback; },
-    mvFetchJSON: fetchHelpers(() => fetch).mvFetchJSON}, MutationObserver: Observer, fetch, WeakMap, WeakSet});
+    mvFetchJSON: fetchHelpers(() => fetch).mvFetchJSON}, CustomEvent, MutationObserver: Observer, fetch, WeakMap, WeakSet});
   return {state, root, control, form, callbacks, focus};
 }
 function event(target) { return {target, prevented: false, preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; }}; }
@@ -37,6 +38,7 @@ test("mid-session revocation blocks project submit and keeps its entered choice"
   assert.equal(ui.state.calls, 1); assert.equal(ui.state.submitted || 0, 0);
   assert.equal(submit.prevented, true); assert.equal(ui.control.disabled, true);
   assert.equal(ui.control.value, "draft project"); assert.equal(ui.root.textContent, "Workspace role changed.");
+  assert.equal(ui.state.events.at(-1).detail.canOperate, false);
   assert.match(ui.state.selectors, /#goal-project-sel/);
 });
 test("initial permission-disabled controls recover only after a fresh allowed result", async () => {

@@ -139,7 +139,7 @@ def test_windows_packaging_installs_its_yaml_test_dependency():
     installers = [line for step in steps[:test_index] for line in step.get("run", "").splitlines()
                   if "-m pip install" in line]
     # PIP_CONSTRAINT restricts a package if installed; it never installs it.
-    assert any("pyyaml==6.0.3" in shlex.split(line.lower()) for line in installers)
+    assert any("pyyaml==6.0.4" in shlex.split(line.lower()) for line in installers)
 
 
 def test_windows_build_reuses_the_exact_verified_interpreter():

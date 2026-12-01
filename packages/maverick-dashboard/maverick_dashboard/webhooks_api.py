@@ -503,7 +503,7 @@ def create_webhooks_page_router(templates: Jinja2Templates) -> APIRouter:
     page = APIRouter(tags=["webhooks"])
 
     @page.get(PAGE_PATH, response_class=HTMLResponse, include_in_schema=False)
-    async def webhooks_page(request: Request) -> HTMLResponse:
+    def webhooks_page(request: Request) -> HTMLResponse:
         require_global_permission(request, "admin")
         from maverick.webhook_events import catalog
 

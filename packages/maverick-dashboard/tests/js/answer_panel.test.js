@@ -34,6 +34,21 @@ test('completion mounts result controls and artifacts once without replacing foc
   assert.equal(p.doc.activeElement,composer);assert.equal(composer.value,'Unsent follow-up');
   assert.equal(p.doc.getElementById('cs-scroll').scrollTop,70);p.dom.window.close();
 });
+test('refresh keeps answer disclosures open or closed and restores focused summary', async()=>{
+  const details = (key, text, open) => `<details data-answer-disclosure="${key}"${open ? ' open' : ''}><summary>${text}</summary>Details</details>`;
+  const p = page(details('answer-details','Answer details',false) + details('artifact:Report','Versions',true));
+  await settle();
+  const metadata = p.doc.querySelector('[data-answer-disclosure="answer-details"]');
+  metadata.open = true;
+  metadata.querySelector('summary').focus();
+  p.doc.querySelector('[data-answer-disclosure="artifact:Report"]').open = false;
+  await p.update(fragment('two', details('answer-details','Updated details',false) + details('artifact:Report','Versions',true)));
+  const updated = p.doc.querySelector('[data-answer-disclosure="answer-details"]');
+  assert.equal(updated.open,true);
+  assert.equal(p.doc.querySelector('[data-answer-disclosure="artifact:Report"]').open,false);
+  assert.equal(p.doc.activeElement,updated.querySelector('summary'));
+  p.dom.window.close();
+});
 test('accepted handoff updates the live closure notice and owner controls while preserving the draft',async()=>{
   const p=page('<button id="signoff-approve">Approve</button>');await settle();
   const composer=p.doc.getElementById('answer-input');composer.focus();
@@ -122,6 +137,18 @@ test('the reason step is one tap to cancel and sends nothing', async () => {
   assert.equal(form.hidden, true);
   assert.equal(posts.length, 0);
   p.dom.window.close();
+});
+test('empty feedback history stays quiet until a person checks it', async () => {
+  const {p, posts} = feedbackPage([]);
+  try {
+    await settle();
+    assert.equal(p.doc.getElementById('feedback-saved').textContent, '');
+    assert.equal(p.doc.getElementById('feedback-msg').textContent, '');
+    p.doc.getElementById('feedback-review').click();
+    await settle();
+    assert.match(p.doc.getElementById('feedback-saved').textContent, /No saved feedback/);
+    assert.equal(posts.length, 0);
+  } finally { p.dom.window.close(); }
 });
 test('after repeated rejections the reply asks one short open question', async () => {
   const {p} = feedbackPage([{acknowledgement: 'Thanks.', follow_up: {question: 'What would make this better?'}}]);

@@ -9,6 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 from maverick_dashboard import ui_visibility
 
+from test_support.element_text import element_attributes
+
 
 def _folded():
     return [page["path"] for page in ui_visibility.PAGES
@@ -87,4 +89,6 @@ def test_account_pages_lead_back_to_the_account_page_and_mark_the_top_bar(client
     assert 'href="/account"' in crumbs
     assert 'class="active nav-parent"' not in page, "the account pages live in the top bar, not the sidebar"
     account = client.get("/account").text
-    assert re.search(r'<a class="iconbtn" href="/account" aria-current="page"', account)
+    header = re.search(r"<header\b[^>]*>(.*?)</header>", account, re.DOTALL)
+    assert header
+    assert len(element_attributes(header.group(1), "a", {"href": "/account", "aria-current": "page"})) == 1

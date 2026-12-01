@@ -193,7 +193,8 @@ langchain-core==1.8.0
 langchain-protocol==0.0.22
 langsmith==0.14.17
 matrix-nio==0.26.0
-mpmath==1.4.1
+# SymPy 1.14 requires mpmath <1.4.
+mpmath==1.3.0
 msal-extensions==1.3.1
 msal==1.39.0
 opentelemetry-exporter-http-transport==0.66b2
@@ -231,7 +232,8 @@ flatbuffers==25.12.19
 fsspec==2026.9.0
 hf-xet==1.8.0
 huggingface-hub==1.33.0
-loguru==0.8.0
+# FastEmbed 0.9.1 requires loguru <0.8.
+loguru==0.7.3
 mmh3==5.3.1
 # networkx 3.7 requires Python 3.12; 3.6.1 installs on the whole 3.11-3.12 window.
 networkx==3.6.1
@@ -242,23 +244,24 @@ tokenizers==0.23.3
 # The public PyPI build, not the CPU-only index build: the audit job's pip-audit
 # (PyPI service) and OSV-Scanner (transitive resolution) both reject a
 # 2.15.0+cpu local version. On Linux it pulls the CUDA/Triton closure below.
+# Update the CUDA runtime pins alongside a compatible Torch version.
 torch==2.15.0
 cuda-bindings==13.5.0; sys_platform == "linux"
 cuda-pathfinder==1.9.0; sys_platform == "linux"
-cuda-toolkit==13.5.0; sys_platform == "linux"
-nvidia-cublas==13.10.1.6; sys_platform == "linux"
+cuda-toolkit==13.2.2; sys_platform == "linux"
+nvidia-cublas==13.4.1.3; sys_platform == "linux"
 nvidia-cuda-cccl==13.3.5.0.6; sys_platform == "linux"
-nvidia-cuda-cupti==13.5.25; sys_platform == "linux"
-nvidia-cuda-nvrtc==13.5.37; sys_platform == "linux"
-nvidia-cuda-runtime==13.5.37; sys_platform == "linux"
-nvidia-cudnn-cu13==9.28.1.4; sys_platform == "linux"
-nvidia-cufft==12.5.0.14; sys_platform == "linux"
-nvidia-cufile==1.20.0.107; sys_platform == "linux"
-nvidia-cusolver==12.4.1.2; sys_platform == "linux"
-nvidia-cusparse==12.9.4.2; sys_platform == "linux"
-nvidia-cusparselt-cu13==0.10.0; sys_platform == "linux"
-nvidia-nccl-cu13==2.32.6; sys_platform == "linux"
+nvidia-cuda-cupti==13.2.86; sys_platform == "linux"
+nvidia-cuda-nvrtc==13.2.86; sys_platform == "linux"
+nvidia-cuda-runtime==13.2.86; sys_platform == "linux"
+nvidia-cudnn-cu13==9.26.0.51; sys_platform == "linux"
+nvidia-cufft==12.2.0.57; sys_platform == "linux"
+nvidia-cufile==1.17.1.22; sys_platform == "linux"
+nvidia-cusolver==12.2.0.11; sys_platform == "linux"
+nvidia-cusparse==12.7.10.12; sys_platform == "linux"
+nvidia-cusparselt-cu13==0.8.1; sys_platform == "linux"
+nvidia-nccl-cu13==2.30.7; sys_platform == "linux"
 nvidia-nvjitlink==13.5.37; sys_platform == "linux"
-nvidia-nvshmem-cu13==3.8.0; sys_platform == "linux"
-nvidia-nvtx==13.5.25; sys_platform == "linux"
+nvidia-nvshmem-cu13==3.7.2; sys_platform == "linux"
+nvidia-nvtx==13.2.86; sys_platform == "linux"
 triton==3.9.0; sys_platform == "linux"

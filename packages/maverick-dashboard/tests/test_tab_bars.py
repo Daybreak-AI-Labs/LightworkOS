@@ -150,7 +150,9 @@ def test_the_task_filter_is_a_tab_bar_over_the_task_list_and_opens_on_the_filter
         assert _check_panel_tabs(html, page, "/goals" + query) == 1
         tabs = page.lists[0]["tabs"]
         assert [t["data-mv-tab"] for t in tabs] == ["all", "running", "waiting", "failed", "done"]
-        assert [t["data-g-filter"] for t in tabs] == ["", "running active pending", "blocked awaiting_approval", "failed", "done"]
+        assert [t["data-g-filter"] for t in tabs] == [
+            "", "running active in_progress pending", "blocked awaiting_approval", "failed", "done",
+        ]
         assert {t.get("aria-controls") for t in tabs} == {"run-list"}
         assert [t["data-mv-tab"] for t in tabs if t["aria-selected"] == "true"] == [chosen], query
 

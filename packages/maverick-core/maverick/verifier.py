@@ -324,13 +324,13 @@ def _routing_allowed_providers() -> set[str] | None:
 _DEFAULT_ENSEMBLE_PANEL = [
     "anthropic:claude-sonnet-4-6",
     "openai:gpt-5.4",
-    "openrouter:deepseek-v4-pro",
+    "openrouter:deepseek/deepseek-v4-pro",
 ]
 
 _DEFAULT_ALLOWED_PROVIDER_MODELS = {
     "anthropic": "anthropic:claude-sonnet-4-6",
     "openai": "openai:gpt-5.4",
-    "openrouter": "openrouter:deepseek-v4-pro",
+    "openrouter": "openrouter:deepseek/deepseek-v4-pro",
     "deepseek": "deepseek:deepseek-v4-pro",
     "moonshot": "moonshot:moonshot-v1-128k",
     "xai": "xai:grok-4.5",
@@ -579,13 +579,16 @@ def _maybe_audit_reward(reward: object) -> None:
     in (``[reasoning_reward] audit_rewards``) -- provable learning: the evidence
     the system learns from becomes a signed row, not just a mutable verdict.
     Best-effort: an audit write must never perturb a verification."""
+    from .audit import AuditRefused, EventKind, record
+
     try:
         from . import reasoning_reward
         if not reasoning_reward.audit_rewards_enabled():
             return
-        from .audit import EventKind, record
         record(EventKind.VERIFICATION_REWARD, agent="verifier",
                **reward.to_audit_summary())
+    except AuditRefused:
+        raise
     except Exception:  # pragma: no cover -- audit is best-effort, never blocks
         log.debug("verification-reward audit failed", exc_info=True)
 

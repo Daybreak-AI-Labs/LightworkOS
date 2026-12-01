@@ -1,24 +1,6 @@
 [
   {
     "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 75,
-    "name": "console",
-    "path": "maverick_dashboard/agent_control_plane_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 56,
-    "name": "workbench",
-    "path": "maverick_dashboard/ai_entity_tasks_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
       "authority"
     ],
     "lineno": 374,
@@ -129,508 +111,13 @@
   },
   {
     "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 4928,
-    "name": "action_center_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 15525,
-    "name": "benchmarks_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 10406,
-    "name": "cache_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 8074,
-    "name": "compartments_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 8890,
-    "name": "compliance_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 9023,
-    "name": "compliance_scope_actions_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 9005,
-    "name": "compliance_scoping_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 15303,
-    "name": "connections_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 5737,
-    "name": "consent_delivery_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 5719,
-    "name": "consent_experiments_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 5671,
-    "name": "consent_preferences_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 5755,
-    "name": "consent_public_clients_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 5689,
-    "name": "consent_publishing_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 5790,
-    "name": "consent_scan_inventory_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 5808,
-    "name": "consent_scan_notice_proposals_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 5836,
-    "name": "consumer_trust_center_authority_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 5898,
-    "name": "data_use_providers_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 7975,
-    "name": "discovery_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 5614,
-    "name": "dsar_detail_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 15504,
-    "name": "embed_demo_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 7156,
-    "name": "environment_threats_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 7189,
-    "name": "finance_board_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 7201,
-    "name": "finance_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 15291,
-    "name": "flow_analytics_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 15353,
-    "name": "flow_designer_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 15405,
-    "name": "flow_run_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 15052,
-    "name": "goal_builder_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 6123,
-    "name": "governance_agents_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 5191,
-    "name": "learned_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 4555,
-    "name": "learning_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 9312,
-    "name": "mcp_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 7763,
-    "name": "partner_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 4614,
-    "name": "perf_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 9921,
-    "name": "permissions_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 7139,
-    "name": "platform_threats_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 9068,
-    "name": "plugins_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 8987,
-    "name": "policy_publication_links_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 6077,
-    "name": "privacy_board_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 6057,
-    "name": "privacy_notice_governance_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 6088,
-    "name": "privacy_report_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 6043,
-    "name": "privacy_rights_form_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 7525,
-    "name": "providers_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
       "SubmissionStore"
     ],
-    "lineno": 12054,
+    "lineno": 12219,
     "name": "recover_chat_submission",
     "path": "maverick_dashboard/app.py",
     "reason": "Pre-existing chat submission path, changed separately. Open the store in the worker pool.",
     "rule": "opens-store"
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 4477,
-    "name": "redact_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 8467,
-    "name": "roles_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 8801,
-    "name": "safety_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 7991,
-    "name": "simulate_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 5177,
-    "name": "skills_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 4805,
-    "name": "styles_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 10489,
-    "name": "templates_market_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 5117,
-    "name": "tenant_features_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 5068,
-    "name": "tenants_overview_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 4969,
-    "name": "tenants_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 15070,
-    "name": "workflow_builder_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 4944,
-    "name": "workflow_readiness_page",
-    "path": "maverick_dashboard/app.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 105,
-    "name": "landing",
-    "path": "maverick_dashboard/autonomous_compliance_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
   },
   {
     "blocking_calls": [
@@ -671,15 +158,6 @@
     "path": "maverick_dashboard/candidate_promotion_api.py",
     "reason": "Pre-existing; not on a page that stalled. Open the store in the worker pool.",
     "rule": "opens-store"
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 178,
-    "name": "page",
-    "path": "maverick_dashboard/commitment_viability_api.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
   },
   {
     "blocking_calls": [
@@ -1063,24 +541,6 @@
   },
   {
     "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 52,
-    "name": "workbench",
-    "path": "maverick_dashboard/consent_application_scanner_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 61,
-    "name": "workbench",
-    "path": "maverick_dashboard/consent_bulk_jobs_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
       "_authority"
     ],
     "lineno": 436,
@@ -1313,15 +773,6 @@
   },
   {
     "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 49,
-    "name": "workbench",
-    "path": "maverick_dashboard/consent_global_opt_out_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
       "deps.public.preference_store_for"
     ],
     "lineno": 551,
@@ -1329,15 +780,6 @@
     "path": "maverick_dashboard/consent_identity_federation_api.py",
     "reason": "Pre-existing; not on a page that stalled. Open the store in the worker pool.",
     "rule": "opens-store"
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 56,
-    "name": "workbench",
-    "path": "maverick_dashboard/consent_native_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
   },
   {
     "blocking_calls": [
@@ -2352,15 +1794,6 @@
   },
   {
     "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 72,
-    "name": "workbench",
-    "path": "maverick_dashboard/consent_web_publish_settings_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
       "authority"
     ],
     "lineno": 834,
@@ -3007,15 +2440,6 @@
   },
   {
     "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 446,
-    "name": "ekko_page",
-    "path": "maverick_dashboard/ekko_routes.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
       "_transition"
     ],
     "lineno": 646,
@@ -3065,15 +2489,6 @@
     "path": "maverick_dashboard/employee_activation.py",
     "reason": "Pre-existing chat submission path, changed separately. Open the store in the worker pool.",
     "rule": "opens-store"
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 47,
-    "name": "console",
-    "path": "maverick_dashboard/evolution_ledger_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
   },
   {
     "blocking_calls": [
@@ -3294,15 +2709,6 @@
     "path": "maverick_dashboard/governed_document_vault_api.py",
     "reason": "Pre-existing; not on a page that stalled. Open the store in the worker pool.",
     "rule": "opens-store"
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 56,
-    "name": "workbench",
-    "path": "maverick_dashboard/governed_document_vault_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
   },
   {
     "blocking_calls": [
@@ -3656,33 +3062,6 @@
   },
   {
     "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 54,
-    "name": "workbench",
-    "path": "maverick_dashboard/no_code_grc_studio_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 972,
-    "name": "auth_error",
-    "path": "maverick_dashboard/oidc_login.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 170,
-    "name": "page",
-    "path": "maverick_dashboard/outcome_pilots_api.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
       "authority"
     ],
     "lineno": 973,
@@ -3933,15 +3312,6 @@
   },
   {
     "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 32,
-    "name": "workbench",
-    "path": "maverick_dashboard/privacy_drop_management_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
       "route_authority"
     ],
     "lineno": 937,
@@ -4182,42 +3552,6 @@
   },
   {
     "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 158,
-    "name": "reviews_page",
-    "path": "maverick_dashboard/project_reviews_api.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 149,
-    "name": "page",
-    "path": "maverick_dashboard/project_workspaces_api.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 246,
-    "name": "recovery_page",
-    "path": "maverick_dashboard/recovery_api.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 330,
-    "name": "research_page",
-    "path": "maverick_dashboard/research_api.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
       "_platform_store"
     ],
     "lineno": 1984,
@@ -4338,33 +3672,6 @@
   },
   {
     "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 57,
-    "name": "workbench",
-    "path": "maverick_dashboard/shared_governance_inventory_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 218,
-    "name": "workspace_tenant",
-    "path": "maverick_dashboard/tenant_select_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 60,
-    "name": "workbench",
-    "path": "maverick_dashboard/third_party_contracts_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
       "runtime"
     ],
     "lineno": 432,
@@ -4452,15 +3759,6 @@
     "path": "maverick_dashboard/third_party_executive_reports_api.py",
     "reason": "Pre-existing; not on a page that stalled. Open the store in the worker pool.",
     "rule": "opens-store"
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 69,
-    "name": "workbench",
-    "path": "maverick_dashboard/third_party_executive_reports_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
   },
   {
     "blocking_calls": [
@@ -4594,15 +3892,6 @@
   },
   {
     "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 45,
-    "name": "console",
-    "path": "maverick_dashboard/trust_receipts_page.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
-  },
-  {
-    "blocking_calls": [
       "_binding"
     ],
     "lineno": 315,
@@ -4610,14 +3899,5 @@
     "path": "maverick_dashboard/vendor_onboarding_api.py",
     "reason": "Pre-existing; not on a page that stalled. Open the store in the worker pool.",
     "rule": "opens-store"
-  },
-  {
-    "blocking_calls": [
-      "templates.TemplateResponse"
-    ],
-    "lineno": 506,
-    "name": "webhooks_page",
-    "path": "maverick_dashboard/webhooks_api.py",
-    "reason": "Pre-existing page render on the loop; not a page that stalled. Make it a plain def."
   }
 ]

@@ -83,7 +83,8 @@
     storage.append(storageTitle, storageStatus, storageRefresh, storageRetire); panel.append(storage);
     // Chat's dock needs one quiet readiness row. The same native controls stay
     // available in its disclosure, which opens only when the person opens it.
-    var compact = options.compact === true, disclosure = null, disclosureTitle = null, announced = false, slowCheck = false, checkingSince = 0;
+    var compact = options.compact === true, attentionOnly = options.attentionOnly === true, restored = false;
+    var disclosure = null, disclosureTitle = null, announced = false, slowCheck = false, checkingSince = 0;
     if (compact) {
       disclosure = doc.createElement('details'); disclosureTitle = doc.createElement('summary');
       disclosure.className = 'draft-recovery__compact'; disclosureTitle.textContent = 'Draft recovery';
@@ -99,9 +100,13 @@
       if (options.information) disclosureBody.appendChild(options.information);
       disclosure.append(disclosureTitle, disclosureBody); panel.append(disclosure);
       panel.style.cssText = 'padding:var(--space-2);margin-block:var(--space-2);min-width:0';
+      if (attentionOnly) {
+        panel.hidden = true;
+        disclosure.addEventListener('toggle', compactControls);
+      }
       // The loading words appear only when the check takes longer than
       // 300 ms (the mvLoading rule), so a quick check never flashes them.
-      root.setTimeout(function () {
+      if (!attentionOnly) root.setTimeout(function () {
         slowCheck = true;
         if (initialized) return;
         checkingSince = Date.now(); compactControls();
@@ -165,13 +170,14 @@
     function compactControls() {
       if (!compact) return;
       var attention = blocked || failed || pendingOperation;
+      if (attentionOnly) panel.hidden = !attention && !restored && !disclosure.open;
       // Once shown, the checking words stay 500 ms so they can be read.
       var shownFor = checkingSince ? Date.now() - checkingSince : 500;
       if (initialized && !attention && shownFor < 500) { root.setTimeout(compactControls, 500 - shownFor); return; }
       if (initialized) checkingSince = 0;
       disclosureTitle.textContent = failed ? 'Draft recovery needs attention' : blocked ? 'Recovery copy needs review' :
         pendingOperation ? 'Recovery save needs confirmation' : !initialized ? (slowCheck ? 'Checking draft recovery…' : 'Draft recovery') :
-        running || changed ? 'Keeping unsent text…' : remote ? 'Unsent text protected' : 'Draft recovery ready';
+        restored ? 'Draft restored for review' : running || changed ? 'Keeping unsent text…' : remote ? 'Unsent text protected' : 'Draft recovery ready';
       // Attention is shown in words, never by opening or holding the row open.
       if (attention && !announced && root.mvAnnounce) root.mvAnnounce(disclosureTitle.textContent + '. Open Draft recovery to choose what to keep.');
       announced = !!attention;
@@ -287,6 +293,7 @@
     function schedule() { root.clearTimeout(timer); timer = root.setTimeout(saveChanged, 600); }
     function markChanged(event) {
       if (event && panel.contains(event.target)) return;
+      restored = false;
       try { changed = JSON.stringify(read()) !== lastSaved; } catch (_error) { changed = true; }
       compactControls();
       if (changed && initialized && !blocked) schedule();
@@ -312,7 +319,7 @@
       if (!remote) return;
       await review('Replace the current editor contents with this recovery copy? Nothing will run or publish.', async function (candidate) {
         await options.restore(candidate);
-        blocked = false; changed = false; failed = false; lastSaved = JSON.stringify(read());
+        blocked = false; changed = false; failed = false; restored = true; lastSaved = JSON.stringify(read());
         status.textContent = 'Recovery copy restored for review. Nothing was run, saved to the live resource, or published.';
       }, 'Restore recovery copy');
     }
@@ -338,11 +345,11 @@
     status.textContent = 'Checking for a recovery copy…'; controls();
     var ready = initialize();
     return {ready:ready, changed:markChanged, save:saveChanged, panel:panel,
-      clear:async function () {
+      clear:async function (stillCurrent) {
         var beforeClear;
         try { beforeClear = JSON.stringify(read()); } catch (_error) { return false; }
         await ready;
-        if (running || blocked || pendingOperation || disposed) return false;
+        if (running || blocked || pendingOperation || disposed || (stillCurrent && !stillCurrent())) return false;
         root.clearTimeout(timer);
         if (!(await persist(null))) return false;
         if (disposed) return true;

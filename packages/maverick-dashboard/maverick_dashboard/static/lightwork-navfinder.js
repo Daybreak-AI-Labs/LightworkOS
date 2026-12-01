@@ -382,9 +382,15 @@
     }
 
     function restoreFocus() {
-      var target = canRestoreFocus(returnFocus) ? returnFocus : doc.getElementById("nav-toggle");
+      // Chat closes its mobile drawer when Search opens, leaving its Search
+      // button inert. Return to the visible Menu button in that shell.
+      var targets = [returnFocus, doc.getElementById("cs-menu"), doc.getElementById("nav-toggle"), trigger];
       returnFocus = null;
-      if (canRestoreFocus(target)) target.focus();
+      targets.some(function (target) {
+        if (!canRestoreFocus(target)) return false;
+        target.focus();
+        return doc.activeElement === target;
+      });
     }
 
     // Run what a command asked for once the menu has closed and handed focus

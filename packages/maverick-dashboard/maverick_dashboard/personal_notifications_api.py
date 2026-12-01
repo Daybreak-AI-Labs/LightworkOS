@@ -7,6 +7,7 @@ import time
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from maverick.goal_stop import TERMINAL as _TERMINAL_TASK_STATES
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import auth
@@ -48,6 +49,10 @@ def _goal_pages(world, actor):
         after = batch[-1][0].id
 
 
+def _open_task_questions(world, goal):
+    return () if goal.status in _TERMINAL_TASK_STATES else world.open_questions(goal.id)
+
+
 def _projection(request, actor: str, *, world=None) -> tuple[list[dict], list[dict], list[dict], bool]:
     world = world if world is not None else _app()._world()
     if request is None:
@@ -67,6 +72,7 @@ def _projection(request, actor: str, *, world=None) -> tuple[list[dict], list[di
         admin = auth.has_permission(request, "admin")
         suites = auth.caller_suites(request)
     sources, tasks = [], []
+    readable_goals = {}
     limited = False
     projects = {project["id"]: {"id": project["id"], "name": project["name"]}
                 for project in world.list_projects(owner=actor) if project.get("owner") == actor}
@@ -81,6 +87,7 @@ def _projection(request, actor: str, *, world=None) -> tuple[list[dict], list[di
                                                             domain_allowed=domain_allowed):
             continue
         tasks.append({"id": goal.id, "title": goal.title})
+        readable_goals[goal.id] = goal
         project_id = getattr(goal, "project_id", None)
         if project_id:
             project = world.get_project(project_id)
@@ -98,21 +105,27 @@ def _projection(request, actor: str, *, world=None) -> tuple[list[dict], list[di
                             "title": goal.title, "label": label, "href": href or f"/chat/goal/{goal.id}",
                             "occurred_at": getattr(goal, "completed_at", None),
                             "reason": "You started this task", "due_at": due_at, **_agent(goal), **extra})
-        add("state", f"{goal.status}:{state_revision}", {"blocked": "Needs attention", "failed": "Did not finish", "done": "Finished"}.get(goal.status, ""))
+        answer_href = f"/chat/goal/{goal.id}#answer-panel" if goal.status == "done" else None
+        add("state", f"{goal.status}:{state_revision}",
+            {"blocked": "Needs attention", "failed": "Did not finish", "done": "Finished"}.get(goal.status, ""),
+            href=answer_href)
         if goal.status == "done" and goal.result:
             result_digest = hashlib.sha256(str(goal.result).encode()).hexdigest()
-            add("result", f"{result_digest}:{result_revision}", "Result changed", category="changed-result")
+            add("result", f"{result_digest}:{result_revision}", "Result changed",
+                category="changed-result", href=answer_href)
             sources[-1]["semantic_digest"] = result_digest
             sources[-1]["changed_after_completion"] = result_revision > 0
-        for question in world.open_questions(goal.id):
+        for question in _open_task_questions(world, goal):
             # Opens the task with the answer box in view; the task waits for the answer.
             add("question:" + str(question.id), question.id, "Needs your answer", category="needs-decision",
-                href=f"/chat/goal/{goal.id}#question-panel",
-                action="Answer the agent's question so the task can continue",
-                no_due="The task waits until you answer", waiting_since=question.asked_at)
+                href=f"/chat/goal/{goal.id}#question-{question.id}",
+                action=("Answer the agent's question so the task can continue"
+                        if operate else "Open the task to read the question"),
+                no_due="The task waits until you answer", waiting_since=question.asked_at, can_stop=operate)
         if open_deadline is not None and open_deadline <= time.time() + 3600:
             add("deadline", goal.deadline, "Deadline approaching or overdue", category="deadline")
     if operate:
+        sources.extend(_decision_sources(world, actor, admin, readable_goals))
         for approval in world.pending_approvals():
             if approval.claimed_by != actor:
                 continue
@@ -169,6 +182,25 @@ def _projection(request, actor: str, *, world=None) -> tuple[list[dict], list[di
     sources.extend(mention_sources(actor))
     # Every alert says why, what is needed and by when, whatever produced it.
     return [explain(source) for source in sources], tasks, list(projects.values()), limited
+
+
+def _decision_sources(world, actor, admin, readable_goals):
+    if not readable_goals:
+        return
+    from maverick import decision_requests
+
+    now = time.time()
+    for decision in decision_requests.list_open(world, requested_by=actor):
+        goal = readable_goals.get(decision.goal_id)
+        if goal is None or goal.status in _TERMINAL_TASK_STATES or decision.expires_at <= now:
+            continue
+        if decision_requests.refusal(decision, actor, is_admin=admin)[0]:
+            continue
+        yield {"ref": f"goal:{goal.id}:decision:{decision.id}", "version": str(decision.id),
+               "category": "needs-decision", "goal_id": goal.id, "project_id": getattr(goal, "project_id", None),
+               "title": goal.title, "label": "Needs your decision", "href": f"/chat/goal/{goal.id}#decision-{decision.id}",
+               "reason": "You started this task", "action": "Choose an option so the task can continue",
+               "waiting_since": decision.created_at, "due_at": decision.expires_at, "can_stop": True, **_agent(goal)}
 
 
 def _metric_sources(request, actor, world):
@@ -284,8 +316,19 @@ def page(request: Request):
         unavailable = "Personal task alerts are turned off. An administrator can enable them in All settings."
     else:
         unavailable = ""
+    from .action_center_api import require_enabled as require_action_center
+
+    show_action_center = False
+    if not unavailable:
+        try:
+            require_action_center(request)
+        except HTTPException:
+            pass
+        else:
+            show_action_center = True
     return _app().templates.TemplateResponse(request, "personal_notifications.html",
-                                             {"personal_alerts_unavailable": unavailable},
+                                             {"personal_alerts_unavailable": unavailable,
+                                              "show_action_center": show_action_center},
                                              headers={"Cache-Control": "private, no-store"})
 
 

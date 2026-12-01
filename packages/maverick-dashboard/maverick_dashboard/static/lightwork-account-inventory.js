@@ -5,6 +5,46 @@
   let serial=0, context=null, lost=false;
   const STATES={disabled:'are turned off','administrator-only':'are shown only to administrators',unavailable:'could not be read right now'};
   const node=(tag,text)=>{ const item=document.createElement(tag); item.textContent=text; return item; };
+  function accountLabel(account) {
+    if(account.expired) return ['Expired','warn'];
+    if(account.renewal_state==='reauth_required') return ['Sign-in required','warn'];
+    if(account.renewal_state==='ready') return ['Renewal ready','ok'];
+    if(account.renewal_state && account.renewal_state!=='not configured') return ['Renewal: '+account.renewal_state.replace(/_/g,' '),'idle'];
+    return null;
+  }
+  function accountRow(account) {
+    const item=node('li',''); item.className='account-row';
+    const heading=node('div',''); heading.className='account-row__heading';
+    heading.append(node('strong',account.name));
+    const status=accountLabel(account);
+    if(status) { const badge=node('span',status[0]); badge.className='badge '+status[1]; heading.append(badge); }
+    item.append(heading);
+    const identity=node('p',account.identity); identity.className='muted';
+    const sharing=node('p',account.owner+' · '+account.sharing); sharing.className='muted';
+    item.append(identity, sharing);
+    if(account.expires_at) {
+      const date=window.mvTimeAbsolute ? window.mvTimeAbsolute(account.expires_at) : new Date(account.expires_at*1000).toLocaleString();
+      item.append(node('p',(account.expired?'Expired at ':'Expires at ')+date+(account.renews?' · renewal configured':'')));
+    }
+    if(account.recovery_action) item.append(node('p',account.recovery_action));
+    const menu=node('details','');
+    const summary=node('summary','Details and account actions');
+    summary.setAttribute('aria-label','Details and account actions for '+account.name);
+    menu.append(summary,node('p',account.domain));
+    if(account.workspace&&account.workspace.name) menu.append(node('p','Workspace: '+account.workspace.name));
+    if(account.site_url) menu.append(node('p','Connected site: '+account.site_url));
+    if(account.granted_scopes&&account.granted_scopes.length){
+      const details=node('details','');
+      details.append(node('summary','Provider access details'),node('p',account.granted_scopes.join(', ')));
+      menu.append(details);
+    }
+    if(account.usage_coverage) menu.append(node('p',account.usage_coverage));
+    const actions=node('div',''); actions.className='account-row__actions';
+    const dependencies=node('a','Review used-by information'); dependencies.href=account.used_by_href||'/connections';
+    const repair=node('a','Review or repair this account'); repair.href=account.credential_kind==='automation'?'/automations#oauth-connect':'/connections#cx-saved';
+    actions.append(dependencies,repair); menu.append(actions); item.append(menu);
+    return item;
+  }
   const clear=()=>{serial++;lost=true;list.replaceChildren();document.getElementById('account-qualification-list')?.replaceChildren();status.textContent='Account access changed. Reload after selecting your workspace.';};
   document.addEventListener('lightwork:connection-access-lost',clear);
   document.addEventListener('lightwork:workspace-changed',clear);
@@ -22,19 +62,7 @@
       if(!Array.isArray(data.accounts)||!Array.isArray(data.coverage)||typeof data.context!=='string')throw new Error();
       if(context&&context!==data.context){clear();return;} context=data.context;
       list.replaceChildren();
-      data.accounts.forEach(account=>{
-        const item=node('li',''); item.className='mv-row';
-        item.append(node('strong',account.name),node('p',account.domain+' · '+account.owner+' · '+account.sharing),node('p',account.identity));
-        if(account.expires_at)item.append(node('p',(account.expired?'Expired at ':'Expires at ')+(window.mvTimeAbsolute ? window.mvTimeAbsolute(account.expires_at) : new Date(account.expires_at*1000).toLocaleString())+(account.renews?' · renewal configured':'')));
-        if(account.workspace&&account.workspace.name)item.append(node('p','Workspace: '+account.workspace.name));
-        if(account.site_url)item.append(node('p','Connected site: '+account.site_url));
-        if(account.renewal_state)item.append(node('p','Renewal: '+account.renewal_state.replace(/_/g,' ')));
-        if(account.recovery_action)item.append(node('p',account.recovery_action));
-        if(account.granted_scopes&&account.granted_scopes.length){const details=node('details',''),summary=node('summary','Provider access details');details.append(summary,node('p',account.granted_scopes.join(', ')));item.append(details);}
-        if(account.usage_coverage)item.append(node('p',account.usage_coverage));
-        const dependencies=node('a','Review used-by information');dependencies.href=account.used_by_href||'/connections';item.append(dependencies,node('br',''));
-        const link=node('a','Review or repair this account'); link.href=account.credential_kind==='automation'?'/automations#oauth-connect':'/connections';item.append(link);list.append(item);
-      });
+      data.accounts.forEach(account=>list.append(accountRow(account)));
       // A source that is off or limited to administrators is not missing data.
       const gaps=data.coverage.filter(item=>item.state!=='available');
       const unread=gaps.some(item=>item.state==='unavailable');

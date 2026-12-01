@@ -1560,11 +1560,14 @@ def _scan_fetched(rendered: str) -> tuple[str, str]:
         from ..safety import scan_remote_content
     except Exception:  # fail-open: scanning is a floor, never a hard dep
         return rendered, ""
+    from ..safety.unicode_filter import has_smuggling_unicode
+
     result = scan_remote_content(rendered)
-    # Zero-width joiners and direction marks are routine on real pages (every
-    # Wikipedia article has them): they are stripped, but only injection text
-    # or hidden tag characters, which can carry a whole instruction, warn.
-    if result.score < result.threshold and "tag_block" not in result.removed_unicode:
+    # Zero-width joiners and ordinary direction marks (LRM/RLM) are routine on
+    # real pages (every Wikipedia article has them): they are stripped, while
+    # injection text, Trojan Source bidi overrides/isolates, or hidden tag
+    # characters still warn.
+    if result.score < result.threshold and not has_smuggling_unicode(rendered):
         return result.cleaned, ""
     bits: list[str] = []
     if result.matched_patterns:

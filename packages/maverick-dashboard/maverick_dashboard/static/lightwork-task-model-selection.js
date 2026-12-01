@@ -80,7 +80,12 @@
     form.addEventListener('submit', function (event) {
       var row = rows.find(function (item) { return item.value === model.value; });
       if (!locked && (model.value || effort.value) && (!context.value || !row || (effort.value && !row.efforts.some(function (item) { return item.value === effort.value; })))) {
-        event.preventDefault(); event.stopImmediatePropagation(); status.textContent = 'Refresh AI choices and choose an available model. Your message is still here.'; host.open = true; model.focus();
+        event.preventDefault(); event.stopImmediatePropagation();
+        status.textContent = 'Refresh AI choices and choose an available model. Your message is still here.';
+        var target = model.disabled ? refresh : model;
+        if (window.mvChatReveal) window.mvChatReveal(target);
+        else host.open = true;
+        target.focus();
       }
     }, true);
     load().then(mode);
