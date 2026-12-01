@@ -231,7 +231,7 @@ fastembed==0.9.1
 flatbuffers==25.12.19
 fsspec==2026.9.0
 hf-xet==1.8.0
-huggingface-hub==1.33.0
+huggingface-hub==2.5.0
 # FastEmbed 0.9.1 requires loguru <0.8.
 loguru==0.7.3
 mmh3==5.3.1
