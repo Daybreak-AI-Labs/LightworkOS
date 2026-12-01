@@ -88,11 +88,12 @@ def test_router_pricing_ids_resolve_in_model_prices():
         assert (in_rate, out_rate) == MODEL_PRICES[mid], mid
 
 
-def test_price_for_model_matches_canonical_catalog():
+def test_price_for_model_matches_canonical_catalog(pricing_date):
     from maverick.cost.router import _PRICING, price_for_model
     from maverick.llm import MODEL_PRICES, MODEL_PRICING_PROVIDER
     for _provider, mid, *_ in _PRICING:
         quote = MODEL_PRICING_PROVIDER.rates[mid]
+        pricing_date(quote.as_of)
         if quote.verified:
             assert price_for_model(mid) == MODEL_PRICES[mid]
         else:
