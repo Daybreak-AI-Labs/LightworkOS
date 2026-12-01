@@ -134,7 +134,8 @@
   // Navigation actions only: open a page, focus a control, or filter a list.
   // The server names the destination from a closed registry; nothing changes.
   var LINK_HREF = /^\/[a-z0-9/-]{0,159}(\?[a-z_]{1,20}=[a-z0-9_-]{1,40})?$/;
-  var FOCUS_ID = /^[a-z][a-z0-9-]{0,63}$/;
+  // Settings rows are named like sa-sandbox-task_folders-label.
+  var FOCUS_ID = /^[a-z][a-z0-9_-]{0,79}$/;
   var FOCUSABLE = 'input:not([type=hidden]):not([readonly]):not([disabled]), select:not([disabled]), ' +
     'textarea:not([readonly]):not([disabled]), button:not([disabled]), summary, a[href], [tabindex]:not([tabindex="-1"])';
   function focusControl(id) {
@@ -194,7 +195,7 @@
   }
   // Arriving from a Copilot link: focus the control it named, then tidy the address.
   (function focusFromAddress() {
-    var match = /^#lw-focus=([a-z][a-z0-9-]{0,63})$/.exec(window.location.hash || '');
+    var match = /^#lw-focus=([a-z][a-z0-9_-]{0,79})$/.exec(window.location.hash || '');
     if (!match) return;
     var run = function () {
       focusControl(match[1]);
@@ -439,10 +440,19 @@
     input.value = ''; note.textContent = 'Recent chat cleared from this tab. An earlier request may still finish, but its reply will not appear here.'; input.focus();
   });
 
-  function open() {
+  function canRestoreFocus(element) {
+    if (!element || !element.isConnected || element.disabled || element.closest('[hidden], [inert]')) return false;
+    for (var node = element; node.parentElement; node = node.parentElement) {
+      var parent = node.parentElement;
+      if (parent.tagName === 'DETAILS' && !parent.open && node.tagName !== 'SUMMARY') return false;
+    }
+    return !element.checkVisibility || element.checkVisibility({visibilityProperty:true});
+  }
+
+  function open(trigger) {
     generation += 1;
     expireRecent();
-    opener = document.activeElement;
+    opener = trigger;
     panel.hidden = false;
     fab.setAttribute("aria-expanded", "true");
     pageTriggers.forEach(function (trigger) { trigger.setAttribute("aria-expanded", "true"); });
@@ -455,8 +465,8 @@
 
   function close() {
     var destination = document.activeElement;
-    var nativeFocus = destination && destination !== document.body && destination !== fab &&
-      !panel.contains(destination) && destination.isConnected && !destination.closest('[hidden]') && !destination.disabled;
+    var nativeFocus = destination !== document.body && destination !== document.documentElement &&
+      !panel.contains(destination) && canRestoreFocus(destination);
     if (sending) note.textContent = "The earlier request may still finish on the server. Its reply will not appear after closing; sending again starts a new request.";
     generation += 1; sending = false; input.readOnly = false; sendButton.disabled = false; sendButton.removeAttribute('aria-busy');
     if (controller()) controller().release();
@@ -466,19 +476,19 @@
     panel.hidden = true;
     fab.setAttribute("aria-expanded", "false");
     pageTriggers.forEach(function (trigger) { trigger.setAttribute("aria-expanded", "false"); });
-    if (!nativeFocus && opener && opener.isConnected && typeof opener.focus === "function") opener.focus();
+    if (!nativeFocus) (canRestoreFocus(opener) ? opener : fab).focus();
   }
 
-  fab.addEventListener("click", function () { panel.hidden ? open() : close(); });
+  function toggle(event) {
+    if (!panel.hidden) { close(); return; }
+    if (document.body.classList.contains("cs-drawer-open")) document.getElementById("cs-menu-close")?.click();
+    if (document.body.classList.contains("nav-open")) document.getElementById("nav-toggle")?.click();
+    open(event.currentTarget);
+  }
+  fab.addEventListener("click", toggle);
   fab.dataset.copilotReady = "true";   // lightwork-ui.js stops holding its clicks
   pageTriggers.forEach(function (trigger) {
-    trigger.addEventListener("click", function () {
-      if (document.body.classList.contains("cs-drawer-open")) {
-        var closeMenu = document.getElementById("cs-menu-close");
-        if (closeMenu) closeMenu.click();
-      }
-      panel.hidden ? open() : close();
-    });
+    trigger.addEventListener("click", toggle);
   });
   closeButton.addEventListener("click", close);
   document.addEventListener("keydown", function (event) {

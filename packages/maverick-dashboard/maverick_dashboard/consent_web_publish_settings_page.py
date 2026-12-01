@@ -69,7 +69,7 @@ def create_consent_web_publish_settings_page_router(
         response_class=HTMLResponse,
         include_in_schema=False,
     )
-    async def workbench(request: Request) -> HTMLResponse:
+    def workbench(request: Request) -> HTMLResponse:
         require_permission(request, "view")
         _tenant_selected()
         if any(

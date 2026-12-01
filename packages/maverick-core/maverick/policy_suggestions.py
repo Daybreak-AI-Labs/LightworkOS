@@ -96,6 +96,8 @@ def _connect() -> sqlite3.Connection:
     ensure_private_directory(path.parent)
     connection = sqlite3.connect(str(path), timeout=10)
     connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA busy_timeout=10000")
+    connection.execute("PRAGMA journal_mode=WAL")
     connection.executescript(_SCHEMA)
     return connection
 

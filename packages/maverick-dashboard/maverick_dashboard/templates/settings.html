@@ -1,23 +1,32 @@
 {% extends "base.html" %}
 {% block title %}Settings · Lightwork{% endblock %}
+{% block head_extra %}
+<style nonce="{{ csp_style_nonce }}">
+  #settings-index-layout { grid-template-columns: minmax(0, 1fr) auto; align-items: end;
+    padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+  #settings-index-layout .settings-all-link { grid-column: auto; }
+  #settings-index-layout .settings-all-link a { display: inline-flex; min-height: 44px; align-items: center; }
+  #settings-index-layout .mv-tabs { margin-block-end: 0; }
+  .settings-provider-summary { display: flex; align-items: baseline; flex-wrap: wrap;
+    gap: var(--space-2) var(--space-3); margin-block: var(--space-3) var(--space-5); }
+  .settings-appearance-form { display: grid; gap: var(--space-3);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+  .settings-appearance-form .settings-field { min-width: 0; }
+  .settings-appearance-form .select { width: 100%; }
+  .settings-appearance-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+  .settings-appearance-actions p { margin: 0; }
+  .settings-history { margin-block: var(--space-4); }
+  .settings-history summary { min-height: 44px; align-content: center; cursor: pointer; }
+  @media (max-width: 540px) {
+    #settings-index-layout { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
+{% endblock %}
 {% block content %}
-  {% from "_hero.html" import hero, state %}
+  {% from "_hero.html" import hero %}
   {% from "_integration_readiness.html" import provider_status %}
   {% from "_form_field.html" import error_summary %}
-  {# The main action is the AI-service setup step the workspace still needs;
-     each section's own Save stays a plain button. #}
-  {% set settings_actions %}{% if workspace.next_action %}<a class="btn btn--primary" href="{{ workspace.next_action.href }}">{{ workspace.next_action.label }}</a>{% endif %}{% endset %}
-  {% call hero('Administration', 'Settings',
-               subtitle='Set up Lightwork',
-               lede='Appearance, AI models, spending, connections and features.
-                     Each section saves on its own and applies to the next task.',
-               actions=settings_actions if workspace.next_action else '') %}
-    {{ state('Current state',
-             'AI services: ' ~ workspace.summary,
-             badge=workspace.verdict_label,
-             badge_class=workspace.badge_class,
-             copy=workspace.reason ~ ' Keys are stored securely. After saving, only the last four characters are shown.') }}
-  {% endcall %}
+  {{ hero('', 'Settings', compact=true) }}
 
   {% if saved %}
   <div class="panel settings-saved" role="status" data-mv-toast="Saved. {{ saved }}" data-mv-keep-done="settings-{{ request.query_params.get('saved', '') }}">
@@ -28,33 +37,29 @@
   <div class="panel settings-saved" role="status" id="settings-notice">{{ notice }}</div>
   {% endif %}
 
-  <p class="muted">See who changed a setting, and when, in the
-    <a href="/audit?kind=setting_changed">Activity log</a>. It does not show the old and new values. A change counts as saved only when its entry says it finished.
-    If a save says Lightwork could not record that it finished, refresh Settings and the Activity log before you try again.</p>
-
   {# The group shown first is decided here, not by the page script, so the
      page never paints all six groups and then hides five of them. #}
   {% set settings_tabs = [('general', 'General'), ('models', 'Models'), ('integrations', 'Connections'),
                           ('controls', 'Features'), ('access', 'Access'), ('maintenance', 'Maintenance')] %}
   {% set settings_group = saved_section if saved_section in settings_tabs | map('first') | list else 'general' %}
-  <section class="settings-index" aria-labelledby="settings-index-title"
+  <section class="settings-index" id="settings-index-layout" aria-label="Settings sections"
            data-initial-group="{{ saved_section or 'general' }}">
-    <div>
-      <h2 id="settings-index-title">Settings sections</h2>
-      <p class="muted">Choose a section, or search settings by name and description.</p>
-    </div>
     <label for="settings-search">Find a setting
       <input class="input" id="settings-search" type="search" maxlength="100"
              placeholder="Provider, budget, visibility…" aria-controls="settings-sections">
     </label>
+    <p class="settings-all-link"><a href="/settings/all">All settings</a></p>
     {% from "_tabs.html" import panel_tabs %}
     {{ panel_tabs('Settings sections', settings_tabs, settings_group, id='settings', data='settings-tab', controls='settings-sections') }}
     <p class="muted" id="settings-filter-status" role="status" aria-live="polite"></p>
-    <p class="settings-all-link">
-      <a class="btn btn--ghost" href="/settings/all">All settings</a>
-      <span class="muted">Every other product setting, from safety and privacy to data retention and alerts.</span>
-    </p>
   </section>
+  <div class="settings-provider-summary" id="settings-provider-summary" role="status">
+    <strong>AI services</strong>
+    <span class="badge {{ workspace.badge_class }}">{{ workspace.verdict_label }}</span>
+    <span class="muted">{{ workspace.summary }}</span>
+    {% if workspace.reason %}<span class="muted">{{ workspace.reason }}</span>{% endif %}
+    {% if workspace.next_action %}<a href="{{ workspace.next_action.href }}">{{ workspace.next_action.label }}</a>{% endif %}
+  </div>
 
   <style>
     /* Before the page script takes over the tabs, the sections element names
@@ -90,8 +95,8 @@
   </script>
   <div class="section-head" data-settings-group="general" id="settings-general"><h2>Appearance</h2></div>
   <div class="panel" data-settings-group="general">
-    <p class="muted settings-lead">Theme, density and font follow your signed-in account. Use Display preferences for an explicit device-only override. Applies without leaving your draft.</p>
-    <form method="get" action="/settings" class="settings-row-form">
+    <p class="muted settings-lead">These settings follow your account. Use Display preferences to change only this device.</p>
+    <form method="get" action="/settings" class="settings-appearance-form" data-show-draft-state>
       <input type="hidden" name="saved" value="appearance" />
       <label class="settings-field">
         <span>Theme</span>
@@ -120,7 +125,10 @@
           <option value="dyslexic" {% if font == 'dyslexic' %}selected{% endif %}>{{ t('font.dyslexic') }}</option>
         </select>
       </label>
-      <button type="submit" class="btn">Apply</button>
+      <div class="settings-appearance-actions">
+        <button type="submit" class="btn btn--primary">Save appearance</button>
+        <p data-save-status role="status" aria-live="polite"></p>
+      </div>
     </form>
   </div>
 
@@ -583,7 +591,7 @@
           {% if p.base_url_field and p.base_url %}<div>Server address in use: {{ p.base_url }}{% if p.base_url_source and p.base_url_source.startswith('environment:') %} (set on the computer running Lightwork){% endif %}</div>{% endif %}
           {% if p.base_url_needs_repair %}<div>This address needs attention before its connection can be tested. Enter a clean server address below and use the key field for access.</div>{% endif %}
           {% if p.api_key_source and p.api_key_source.startswith('environment:') and p.dashboard_can_set_api_key %}<div>This key comes from the computer running Lightwork. Paste a key below to use a different one instead; removing it again brings the original back.</div>{% endif %}
-          {% if p.key_help and p.name != 'ollama' %}<div><a href="{{ p.key_help }}" target="_blank" rel="noopener noreferrer">Where do I get a key?</a></div>{% endif %}
+          {% if p.key_help and p.name != 'ollama' %}<div><a href="{{ p.key_help }}" target="_blank" rel="noopener noreferrer">Where do I get a key?<span class="sr-only"> (opens in a new tab)</span></a></div>{% endif %}
         </div>
         <div class="provider-row__readiness">{{ provider_status(p) }}</div>
         {% if p.discovery and p.configured %}
@@ -1008,6 +1016,10 @@
   </div>
   {% include "_maintenance_ops.html" %}
   </div>
+  <details class="settings-history">
+    <summary>Settings history</summary>
+    <p class="muted">The <a href="/audit?kind=setting_changed">Activity log</a> shows who changed a setting and when. A change counts as saved only when its entry says it finished. If that step could not be recorded, refresh Settings and the Activity log before trying again.</p>
+  </details>
   <style>
     .settings-saved { border-color: var(--brand-border); background: var(--brand-subtle); margin-bottom: var(--space-4); }
     .settings-lead { margin-top: 0; }
@@ -1111,7 +1123,7 @@
         if (selected && focus) tab.focus();
       });
       document.querySelectorAll('[data-settings-search-item]').forEach(function (item) { item.hidden = false; });
-      if (filterStatus) filterStatus.textContent = sections().filter(function (section) { return section.group === active; }).length + ' sections shown.';
+      if (filterStatus) filterStatus.textContent = '';
       if (remember && window.history && window.history.replaceState) window.history.replaceState(null, '', '#settings-' + active);
     }
     function applySearch() {
@@ -1188,7 +1200,13 @@
       }
       return 'another section';
     }
-    function markDirty(event) { dirty.add(event.currentTarget); }
+    function markDirty(event) {
+      var form = event.currentTarget;
+      dirty.add(form);
+      if (form.hasAttribute('data-show-draft-state')) {
+        form.querySelector('[data-save-status]').textContent = 'Unsaved changes.';
+      }
+    }
     function providerStatus(form) {
       var row = form.closest('.provider-row');
       return row ? row.querySelector('[data-provider-status]') : null;
@@ -1199,7 +1217,7 @@
     function refreshProviderRow(form, documentCopy) {
       var row = form.closest('.provider-row');
       if (!row) return '';
-      var header = document.querySelector('.hero-statebox'), freshHeader = documentCopy.querySelector('.hero-statebox');
+      var header = document.getElementById('settings-provider-summary'), freshHeader = documentCopy.getElementById('settings-provider-summary');
       if (header && freshHeader) header.replaceWith(document.importNode(freshHeader, true));
       var fresh = documentCopy.getElementById(row.id);
       if (!fresh) return '';

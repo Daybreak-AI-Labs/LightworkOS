@@ -369,6 +369,7 @@ class TestSignoffUi:
         t = client.get(f"/chat/goal/{gid}").text
         assert 'id="signoff-approve"' in t
         assert 'id="signoff-reject"' in t
+        assert t.index('href="#signoff"') < t.index('id="result-section"')
         assert "/static/lightwork-answer-panel.js" in t
         asset = client.get("/static/lightwork-answer-panel.js")
         assert asset.status_code == 200 and "expected_updated_at" in asset.text
@@ -410,8 +411,34 @@ class TestSignoffUi:
         w.record_signoff(gid, "approved", decided_by="user:alice", note="ok")
         t = client.get(f"/chat/goal/{gid}").text
         assert 'id="signoff-approve"' not in t          # form replaced by the decision
+        assert 'href="#signoff"' not in t
         assert "approved" in t
         assert f"/api/v1/goals/{gid}/deliverable.csv" in t   # hand-off download offered
+
+    def test_rejected_review_is_explained_before_the_answer(self, tmp_path, monkeypatch):
+        w = _world(tmp_path, monkeypatch)
+        gid = _forecast_goal(w)
+        w.record_signoff(gid, "rejected", decided_by="user:alice", note="Needs a new forecast")
+        for path in (f"/chat/goal/{gid}", f"/chat/goal/{gid}/answer-panel"):
+            response = client.get(path)
+            assert response.status_code == 200
+            text = response.text
+            assert text.index("Review rejected.") < text.index('id="result-section"')
+            assert "Needs a new forecast" in text
+            assert 'id="download-result"' not in text and 'id="download-word-result"' not in text
+        assert client.get(f"/api/v1/goals/{gid}/deliverable.csv").status_code == 403
+
+    def test_no_answer_placeholder_is_not_an_export(self, tmp_path, monkeypatch):
+        w = _world(tmp_path, monkeypatch)
+        gid = w.create_goal("Summarize the work", "")
+        w.set_goal_status(gid, "done", result="(no answer)")
+        for path in (f"/chat/goal/{gid}", f"/chat/goal/{gid}/answer-panel"):
+            response = client.get(path)
+            assert response.status_code == 200
+            assert 'id="answer-missing"' in response.text
+            assert 'id="download-result"' not in response.text and 'id="download-word-result"' not in response.text
+        for extension in ("md", "docx"):
+            assert client.get(f"/chat/goal/{gid}/download.{extension}").status_code == 409
 
     def test_generic_goal_has_no_signoff_panel(self, tmp_path, monkeypatch):
         w = _world(tmp_path, monkeypatch)

@@ -154,3 +154,21 @@ def test_seen_goal_ids_report_only_this_persons_seen_task_alerts(tmp_path, monke
     inbox.refresh([_source(1), _source(2)], prefs, now=now + 1, seen_id=seen['id'])
     assert inbox.seen_goal_ids() == {1}
     assert alerts.PersonalInbox('user:bob', tmp_path / 'bob.enc').seen_goal_ids() == set()
+
+
+def test_waiting_question_keeps_read_state_until_resolved(tmp_path, monkeypatch):
+    _plaintext_test_storage(monkeypatch)
+    inbox = alerts.PersonalInbox("user:alice", tmp_path / "inbox.enc")
+    prefs = alerts.validate_preferences({})
+    now = time.time()
+    question = {**_source(1, "1", "needs-decision"), "ref": "goal:1:question:1"}
+    completion = _source(2, "done:1", "completed")
+    first = inbox.refresh([question], prefs, now=now)["items"][0]
+    inbox.refresh([question, completion], prefs, now=now + 1, seen_id=first["id"])
+
+    past_history = now + 8 * 86400
+    for offset in (0, 15):
+        visible = inbox.refresh([question, completion], prefs, now=past_history + offset)["items"]
+        assert [row["id"] for row in visible] == [first["id"]]
+        assert visible[0]["seen_at"] == now + 1
+    assert inbox.refresh([completion], prefs, now=past_history + 30)["items"] == []

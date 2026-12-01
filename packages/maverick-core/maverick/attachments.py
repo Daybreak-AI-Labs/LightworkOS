@@ -366,6 +366,20 @@ def read_bytes(path: str | Path) -> bytes:
         raise AttachmentRejected("stored attachment could not be decrypted here") from exc
 
 
+def read_recorded_bytes(path: Path, *, size: int, sha256: str) -> bytes:
+    """Read a bounded attachment and verify the exact saved revision."""
+    if not 0 <= size <= MAX_FILE_BYTES:
+        raise AttachmentRejected("stored attachment exceeds the download limit")
+    with path.open("rb") as handle:
+        raw = handle.read(size + _SEAL_OVERHEAD + 1)
+    if len(raw) > size + _SEAL_OVERHEAD:
+        raise AttachmentRejected("stored attachment does not match the saved revision")
+    data = _decode_stored(raw, path, expected_sha256=sha256)
+    if len(data) != size or hashlib.sha256(data).hexdigest() != sha256:
+        raise AttachmentRejected("stored attachment does not match the saved revision")
+    return data
+
+
 @contextmanager
 def plaintext_path(path: str | Path) -> Iterator[Path]:
     """A path external tools (STT, document parsers) can open. A sealed file is

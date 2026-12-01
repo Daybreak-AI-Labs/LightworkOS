@@ -1343,6 +1343,7 @@ class PGGoal:
     execution_principal: str = ""
     domain: str = ""
     project_id: int | None = None
+    completed_at: float | None = None
 
 
 def _seal(text, context=None):
@@ -1420,8 +1421,8 @@ def _dec_goal_row(row) -> PGGoal:
     """Build a PGGoal from a row, unsealing the at-rest-encrypted text columns
     (title / description / result). Reuses the SQLite backend's field codec so
     sealing semantics (legacy-plaintext passthrough, strict-mode withhold) are
-    identical across backends. No-op when at-rest encryption is off. Column 13,
-    when selected, is ``tenant_id IS NULL`` (see :func:`_unseal`)."""
+    identical across backends. When selected, columns 13 and 14 hold
+    ``tenant_id IS NULL`` (see :func:`_unseal`) and ``completed_at``."""
     legacy = len(row) > 13 and bool(row[13])
     return _goal_from_decoded_row(row, _unseal(row[2], "goals.title", legacy_row=legacy),
                                   _unseal(row[3], "goals.description", legacy_row=legacy),
@@ -1436,6 +1437,7 @@ def _goal_from_decoded_row(row, title, description, result) -> PGGoal:
         str(row[10] or "") if len(row) > 10 else "",
         str(row[11] or "") if len(row) > 11 else "",
         (int(row[12]) if row[12] is not None else None) if len(row) > 12 else None,
+        float(row[14]) if len(row) > 14 and row[14] is not None else None,
     )
 
 
@@ -2164,7 +2166,7 @@ class PostgresWorldModel:
         sql = (
             "SELECT id, parent_id, title, description, status, "
             "created_at, updated_at, deadline, result, owner, execution_principal, "
-            "domain, project_id, tenant_id IS NULL "
+            "domain, project_id, tenant_id IS NULL, completed_at "
             "FROM goals WHERE id=%s"
         )
         p: list = [goal_id]
@@ -2192,7 +2194,7 @@ class PostgresWorldModel:
         sql = (
             "SELECT id, parent_id, title, description, status, "
             "created_at, updated_at, deadline, result, owner, execution_principal, "
-            "domain, project_id, tenant_id IS NULL FROM goals WHERE id = ANY(%s)"
+            "domain, project_id, tenant_id IS NULL, completed_at FROM goals WHERE id = ANY(%s)"
         )
         if scope:
             sql += " AND " + scope
@@ -2558,7 +2560,7 @@ class PostgresWorldModel:
         sealed = at_rest_enabled()
         cols = ("SELECT id, parent_id, title, description, status, "
                 "created_at, updated_at, deadline, result, owner, "
-                "execution_principal, domain, project_id, tenant_id IS NULL FROM goals")
+                "execution_principal, domain, project_id, tenant_id IS NULL, completed_at FROM goals")
         frag, fparams = _tenant_scope()
         cap = max(1, int(limit))
         if sealed:
@@ -3255,7 +3257,7 @@ class PostgresWorldModel:
         frag, fparams = _tenant_scope("g.tenant_id")
         sql = ("SELECT g.id, g.parent_id, g.title, g.description, g.status, "
                "g.created_at, g.updated_at, g.deadline, g.result, g.owner, "
-               "g.execution_principal, g.domain, g.project_id, g.tenant_id IS NULL FROM goals g "
+               "g.execution_principal, g.domain, g.project_id, g.tenant_id IS NULL, g.completed_at FROM goals g "
                "JOIN goal_origins o ON o.goal_id = g.id "
                "WHERE o.kind=%s AND o.ref=%s")
         params: list = [str(kind), str(ref)]
@@ -3294,7 +3296,7 @@ class PostgresWorldModel:
         sql = (
             "SELECT id, parent_id, title, description, status, "
             "created_at, updated_at, deadline, result, owner, execution_principal, "
-            "domain, project_id, tenant_id IS NULL "
+            "domain, project_id, tenant_id IS NULL, completed_at "
             "FROM goals "
             "WHERE status IN ('pending', 'in_progress', 'running')"
         )
@@ -3306,6 +3308,60 @@ class PostgresWorldModel:
         p.append(limit)
         with self._tx() as cur:
             cur.execute(sql, tuple(p))
+            rows = cur.fetchall()
+        return [_dec_goal_row(r) for r in rows]
+
+    def goal_states(self, *, owner: str | None = None, limit: int = 10_000,
+                    offset: int = 0, order: str = "asc") -> list[tuple[int, str, float | None]]:
+        """``(id, status, updated_at)`` without decrypting goal bodies."""
+        direction = "DESC" if order.lower() == "desc" else "ASC"
+        frag, fparams = _tenant_scope()
+        conds: list[str] = []
+        params: list = []
+        if owner is not None:
+            conds.append("owner = %s")
+            params.append(owner)
+        if frag:
+            conds.append(frag)
+            params += fparams
+        where = (" WHERE " + " AND ".join(conds)) if conds else ""
+        sql = f"SELECT id, status, updated_at FROM goals{where} ORDER BY id {direction} LIMIT %s OFFSET %s"
+        params.extend((max(1, int(limit)), max(0, int(offset))))
+        with self._tx() as cur:
+            cur.execute(sql, tuple(params))
+            rows = cur.fetchall()
+        return [(int(row[0]), row[1], row[2]) for row in rows]
+
+    def goals_due_by(self, horizon: float, *, owner: str | None = None,
+                     limit: int = 2000) -> list[PGGoal]:
+        """Pending or active goals with a non-zero deadline at or before
+        ``horizon`` among the ``limit`` oldest tenant/owner-scoped goals."""
+        frag, fparams = _tenant_scope()
+        conds: list[str] = []
+        params: list = []
+        if owner is not None:
+            conds.append("owner = %s")
+            params.append(owner)
+        if frag:
+            conds.append(frag)
+            params += fparams
+        where = (" WHERE " + " AND ".join(conds)) if conds else ""
+        cols = (
+            "id, parent_id, title, description, status, "
+            "created_at, updated_at, deadline, result, owner, execution_principal, "
+            "domain, project_id, tenant_id IS NULL AS _is_legacy"
+        )
+        sql = (
+            "SELECT id, parent_id, title, description, status, "
+            "created_at, updated_at, deadline, result, owner, execution_principal, "
+            "domain, project_id, _is_legacy "
+            f"FROM (SELECT {cols} FROM goals{where} ORDER BY id ASC LIMIT %s) sub "
+            "WHERE status IN ('pending', 'active') AND deadline IS NOT NULL "
+            "AND deadline != 0 AND deadline <= %s ORDER BY id ASC"
+        )
+        params.extend((max(1, int(limit)), float(horizon)))
+        with self._tx() as cur:
+            cur.execute(sql, tuple(params))
             rows = cur.fetchall()
         return [_dec_goal_row(r) for r in rows]
 
@@ -3335,7 +3391,7 @@ class PostgresWorldModel:
             cur.execute(
                 "SELECT id, parent_id, title, description, status, "
                 "created_at, updated_at, deadline, result, owner, execution_principal, "
-                "domain, project_id, tenant_id IS NULL FROM goals WHERE id IN ("
+                "domain, project_id, tenant_id IS NULL, completed_at FROM goals WHERE id IN ("
                 "SELECT id FROM (SELECT id, ROW_NUMBER() OVER "
                 "(PARTITION BY domain ORDER BY id DESC) AS n "
                 f"FROM goals WHERE {' AND '.join(conds)}) ranked WHERE n <= %s) "
@@ -3381,7 +3437,7 @@ class PostgresWorldModel:
         sql = (
             "SELECT id, parent_id, title, description, status, "
             "created_at, updated_at, deadline, result, owner, execution_principal, "
-            "domain, project_id, tenant_id IS NULL "
+            "domain, project_id, tenant_id IS NULL, completed_at "
             "FROM goals"
         )
         params: list = []
@@ -3425,7 +3481,7 @@ class PostgresWorldModel:
         """Completed root tasks with saved output for the owner's Results page
         (mirrors SQLite); subtasks stay in their parent conversation."""
         sql = ("SELECT id, parent_id, title, description, status, created_at, updated_at, "
-               "deadline, result, owner, execution_principal, domain, project_id, tenant_id IS NULL FROM goals "
+               "deadline, result, owner, execution_principal, domain, project_id, tenant_id IS NULL, completed_at FROM goals "
                "WHERE owner = %s AND parent_id IS NULL AND status = 'done' AND result IS NOT NULL")
         params: list = [str(owner)]
         frag, fparams = _tenant_scope()
@@ -3443,7 +3499,7 @@ class PostgresWorldModel:
                              limit: int = 250) -> list[tuple]:
         """Tenant and owner predicates precede the bounded keyset page."""
         sql = ("SELECT id,parent_id,title,description,status,created_at,updated_at,deadline,"
-               "result,owner,execution_principal,domain,project_id,tenant_id IS NULL,alert_state_revision,"
+               "result,owner,execution_principal,domain,project_id,tenant_id IS NULL,completed_at,alert_state_revision,"
                "alert_result_revision FROM goals WHERE owner=%s AND id>%s AND "
                "(status NOT IN ('done','cancelled') OR updated_at>=%s OR "
                "EXISTS(SELECT 1 FROM questions q WHERE q.goal_id=goals.id AND q.answer IS NULL))")
@@ -3457,7 +3513,8 @@ class PostgresWorldModel:
         with self._tx() as cur:
             cur.execute(sql, tuple(params))
             rows = cur.fetchall()
-        return [(_dec_goal_row(row[:14]), int(row[14]), int(row[15])) for row in rows]
+        return [(goal, int(row[15]), int(row[16]))
+                for goal, row in zip(_dec_goal_rows([row[:15] for row in rows]), rows, strict=True)]
 
     def conversation_summaries(self, *, owner: str | None = None,
                                limit: int = 25, before_id: int | None = None):
@@ -3513,7 +3570,7 @@ class PostgresWorldModel:
         sql = (
             "SELECT id, parent_id, title, description, status, "
             "created_at, updated_at, deadline, result, owner, execution_principal, "
-            "domain, project_id, tenant_id IS NULL "
+            "domain, project_id, tenant_id IS NULL, completed_at "
             "FROM goals"
         )
         if frag:
@@ -3529,7 +3586,7 @@ class PostgresWorldModel:
         sql = (
             "SELECT id, parent_id, title, description, status, "
             "created_at, updated_at, deadline, result, owner, execution_principal, "
-            "domain, project_id, tenant_id IS NULL "
+            "domain, project_id, tenant_id IS NULL, completed_at "
             "FROM goals "
             "WHERE status IN ('active', 'blocked')"
         )
@@ -3549,7 +3606,7 @@ class PostgresWorldModel:
         sql = (
             "SELECT id, parent_id, title, description, status, "
             "created_at, updated_at, deadline, result, owner, execution_principal, "
-            "domain, project_id, tenant_id IS NULL "
+            "domain, project_id, tenant_id IS NULL, completed_at "
             "FROM goals "
             "WHERE status IN ('active', 'pending')"
         )
@@ -3580,7 +3637,7 @@ class PostgresWorldModel:
             cur.execute(
                 "SELECT id, parent_id, title, description, status, created_at, "
                 "updated_at, deadline, result, owner, execution_principal, "
-                "domain, project_id, tenant_id IS NULL "
+                "domain, project_id, tenant_id IS NULL, completed_at "
                 "FROM goals WHERE "
                 + " AND ".join(conds)
                 + " ORDER BY updated_at DESC LIMIT %s",
@@ -3594,7 +3651,7 @@ class PostgresWorldModel:
         sql = (
             "SELECT id, parent_id, title, description, status, created_at, "
             "updated_at, deadline, result, owner, execution_principal, "
-            "domain, project_id, tenant_id IS NULL "
+            "domain, project_id, tenant_id IS NULL, completed_at "
             "FROM goals WHERE parent_id = %s"
         )
         params: list = [parent_id]
@@ -3608,11 +3665,29 @@ class PostgresWorldModel:
             rows = cur.fetchall()
         return [_dec_goal_row(r) for r in rows]
 
-    def reclaim_orphan_goals(
+    def reclaim_orphan_goals(self, **kwargs: object) -> int:
+        """Reclaim stale goals (see :meth:`_reclaim_stale_goal_rows`), then take
+        the approval requests those dead runs were waiting on off the
+        Approvals page."""
+        reclaimed = self._reclaim_stale_goal_rows(**kwargs)
+        if kwargs.get("exact_tenant"):
+            # The request listing includes compatibility rows with no tenant,
+            # which this sweep must not touch.
+            return reclaimed
+        try:
+            from ..safety.consent import withdraw_requests_of_ended_tasks
+
+            withdraw_requests_of_ended_tasks(self)
+        except Exception:  # noqa: BLE001 -- crash recovery never fails on this
+            log.warning("could not withdraw approval requests of stopped tasks", exc_info=True)
+        return reclaimed
+
+    def _reclaim_stale_goal_rows(
         self, *, max_age_seconds: float = 60.0,
         statuses: tuple[str, ...] = ("active",),
         resolved_window_seconds: float | None = None,
         exact_tenant: bool = False,
+        goal_ids: object = None,
     ) -> int:
         """Mark stale active/pending goals as 'blocked' after a crash.
 
@@ -3626,12 +3701,21 @@ class PostgresWorldModel:
         Only ``active`` goals are reclaimed by default so queued ``pending``
         goals are left for their dispatcher; a caller may ask for both. ``exact_tenant``
         excludes compatibility-mode NULL rows from that background sweep.
-        Returns the number of rows reclaimed.
+        ``goal_ids`` limits the reclaim to those goals (a process stopping the
+        runs it is abandoning). Returns the number of rows reclaimed.
         """
         statuses = tuple(statuses)
         if not statuses or not set(statuses) <= {"active", "pending"}:
             raise ValueError("orphan reclaim statuses must be active and/or pending")
         marks = ", ".join("%s" for _ in statuses)
+        if goal_ids is not None:
+            only = tuple(int(goal_id) for goal_id in goal_ids)  # type: ignore[attr-defined]
+            if not only:
+                return 0
+            # Every statement below filters with ``status IN ({marks})`` and
+            # binds ``*statuses`` there, so the id list rides on that clause.
+            marks += ") AND id IN (" + ", ".join("%s" for _ in only)
+            statuses = (*statuses, *only)
         from ..world_model import reclaim_window_seconds
         max_age_seconds = (reclaim_window_seconds(default=max_age_seconds)
                            if resolved_window_seconds is None else float(resolved_window_seconds))
@@ -3858,6 +3942,69 @@ class PostgresWorldModel:
         return [EpisodeSpend(r[0], r[1], r[2], r[3],
                              _unseal(r[4], "episodes.outcome", legacy_row=r[11]),
                              r[5], r[6], r[7], r[8], r[9], r[10]) for r in rows]
+
+    def episodes_by_goal(self, goal_ids, *, per_goal: int = 50) -> dict[int, list]:
+        """The newest ``per_goal`` runs of each listed goal, newest first."""
+        from ..world_records import EpisodeSpend
+
+        ids = list(dict.fromkeys(int(goal_id) for goal_id in goal_ids))
+        limit = int(per_goal)
+        found: dict[int, list] = {gid: [] for gid in ids}
+        if not ids or limit <= 0:
+            return found
+        cols = (
+            "e.id, e.goal_id, e.started_at, e.ended_at, e.outcome, "
+            "COALESCE(e.cost_dollars, 0), COALESCE(e.input_tokens, 0), "
+            "COALESCE(e.output_tokens, 0), COALESCE(e.tool_calls, 0), "
+            "COALESCE(e.cache_read_tokens, 0), COALESCE(e.cache_write_tokens, 0), "
+            + _legacy_of("goals", "e.goal_id")
+        )
+        frag, fparams = _tenant_scope("g.tenant_id")
+        table = "episodes e JOIN goals g ON g.id = e.goal_id" if frag else "episodes e"
+        where = f"e.goal_id = %s AND {frag}" if frag else "e.goal_id = %s"
+        sql = f"SELECT {cols} FROM {table} WHERE {where} ORDER BY e.started_at DESC LIMIT %s"
+        rows: list = []
+        with self._tx() as cur:
+            for gid in ids:
+                cur.execute(sql, (gid, *fparams, limit))
+                rows.extend(cur.fetchall())
+        for r in rows:
+            found[int(r[1])].append(EpisodeSpend(
+                r[0], r[1], r[2], r[3],
+                _unseal(r[4], "episodes.outcome", legacy_row=r[11]),
+                r[5], r[6], r[7], r[8], r[9], r[10],
+            ))
+        return found
+
+    def episodes_for_owner_goals(self, owner: str, *, goal_limit: int = 10_000,
+                                 limit: int = 500) -> list:
+        """The owner's runs for their newest ``goal_limit`` goals."""
+        from ..world_records import EpisodeSpend
+
+        cols = (
+            "e.id, e.goal_id, e.started_at, e.ended_at, e.outcome, "
+            "COALESCE(e.cost_dollars, 0), COALESCE(e.input_tokens, 0), "
+            "COALESCE(e.output_tokens, 0), COALESCE(e.tool_calls, 0), "
+            "COALESCE(e.cache_read_tokens, 0), COALESCE(e.cache_write_tokens, 0), "
+            "g._is_legacy"
+        )
+        frag, fparams = _tenant_scope()
+        sub_where = f"owner = %s AND {frag}" if frag else "owner = %s"
+        sql = (
+            f"SELECT {cols} FROM episodes e JOIN ("
+            f"SELECT id, tenant_id IS NULL AS _is_legacy FROM goals WHERE {sub_where} "
+            "ORDER BY id DESC LIMIT %s"
+            ") g ON e.goal_id = g.id ORDER BY g.id DESC, e.started_at DESC LIMIT %s"
+        )
+        params = (owner, *fparams, max(1, int(goal_limit)), max(1, int(limit)))
+        with self._tx() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+        return [EpisodeSpend(
+            r[0], r[1], r[2], r[3],
+            _unseal(r[4], "episodes.outcome", legacy_row=r[11]),
+            r[5], r[6], r[7], r[8], r[9], r[10],
+        ) for r in rows]
 
     def episode_costs_since(self, since: float, *, limit: int = 100_000) -> list[tuple[str, float, float]]:
         """Finished runs that ended at or after ``since``, oldest first, as

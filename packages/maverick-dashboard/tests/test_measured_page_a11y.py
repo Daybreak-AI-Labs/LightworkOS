@@ -134,16 +134,20 @@ def test_task_row_links_keep_full_contrast_and_name_their_task():
     world = _world()
     goal = world.get_goal(world.create_goal("Summarize vendor contracts", "Top five"))
     listing = _client().get("/goals").text
-    for label, href in (("Result", f"/chat/goal/{goal.id}"), ("Steps", f"/goals/{goal.id}/trajectory"),
-                        ("Plan", f"/goals/{goal.id}/plan")):
+    assert f'<a href="/chat/goal/{goal.id}"><bdi>Summarize vendor contracts</bdi></a>' in listing
+    assert '<summary>Details<span class="sr-only"> for Summarize vendor contracts</span></summary>' in listing
+    for label, href in (("Steps", f"/goals/{goal.id}/trajectory"), ("Plan", f"/goals/{goal.id}/plan")):
         assert f'<a href="{href}">{label}<span class="sr-only">: Summarize vendor contracts</span></a>' in listing
     template = (TEMPLATES / "goals.html").read_text(encoding="utf-8")
     # opacity: 0.72 dropped the muted links to 3.97:1 in the dark theme.
-    actions = re.search(r"\.g-row__actions\{([^}]*)\}", template).group(1)
+    actions = re.search(r"\.g-row__actions\s*\{([^}]*)\}", template).group(1)
     assert "opacity" not in actions
     assert ".g-row:hover .g-row__actions" not in template
     # Rows the search and "Show more" build carry the same names.
-    assert """'">Result<span class="sr-only">: ' + esc(g.title) + '</span></a>'""" in template
+    assert "var title = esc(g.title);" in template
+    assert "'<span class=\"sr-only\">: ' + title + '</span>'" in template
+    for label in ("Steps", "Plan", "Problems"):
+        assert f"{label}' + linkContext + '</a>'" in template
 
 
 # ---- Scroll boxes -----------------------------------------------------------

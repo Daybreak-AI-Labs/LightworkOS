@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from maverick import killswitch
-from maverick.agent import Agent, AgentResult
+from maverick.agent import EMPTY_REPLY_ERROR, Agent, AgentResult
 from maverick.blackboard import Blackboard
 from maverick.budget import Budget, BudgetExceeded
 from maverick.llm import LLMResponse, ToolCall
@@ -134,11 +134,23 @@ class TestAgentLoop:
         assert result.final is not None
 
     @pytest.mark.asyncio
-    async def test_empty_response_yields_error(self, ctx, fake_llm, make_llm_response):
-        fake_llm.scripted = [make_llm_response(text="", tool_calls=[])]
+    async def test_one_empty_response_is_asked_again(self, ctx, fake_llm, make_llm_response):
+        # Models occasionally return an empty turn; one must not stop the task.
+        fake_llm.scripted = [make_llm_response(text="", tool_calls=[]),
+                             make_llm_response(text="FINAL: the answer is 42")]
         agent = Agent(ctx=ctx, role="researcher", brief="trivial")
         result = await agent.run()
-        assert result.error == "empty response with no tools"
+        assert result.error is None
+        assert result.final and "42" in result.final
+
+    @pytest.mark.asyncio
+    async def test_repeated_empty_responses_stop_with_a_plain_reason(self, ctx, fake_llm, make_llm_response):
+        fake_llm.scripted = [make_llm_response(text="", tool_calls=[]),
+                             make_llm_response(text="", tool_calls=[])]
+        agent = Agent(ctx=ctx, role="researcher", brief="trivial")
+        result = await agent.run()
+        assert result.error == EMPTY_REPLY_ERROR
+        assert "empty" in result.error and "tools" not in result.error
 
     @pytest.mark.asyncio
     async def test_marker_less_response_is_nudged_then_verified(
@@ -2010,6 +2022,36 @@ def test_verifier_evidence_keeps_newest_results_framed_and_skips_failures():
     assert _verifier_evidence([{"role": "user", "content": "brief"}]) == ""
 
 
+def test_a_refused_action_is_a_limit_the_judges_and_revision_respect():
+    # Live: a person rejected a command; the verifier, now seeing the refusal,
+    # still rejected the truthful answer for lacking the output, and the agent
+    # asked to run the rejected command again. A refusal is a limit, not a gap.
+    import inspect
+
+    from maverick import agent as agent_mod
+    from maverick.verifier import EVIDENCE_CONTRACT
+
+    assert "refused" in EVIDENCE_CONTRACT and "complete" in EVIDENCE_CONTRACT
+    assert "Never ask the agent to try a refused action again" in EVIDENCE_CONTRACT
+    assert "Never repeat an action a person rejected" in inspect.getsource(agent_mod.Agent._verifier_rejection)
+
+
+def test_verifier_evidence_keeps_a_refusal_that_explains_the_answer():
+    # A person rejected the command; the agent truthfully said it did not run.
+    # Without the refusal in its evidence the verifier called that reason
+    # "invented" and the agent was pushed into asking a question instead.
+    from maverick.agent import _verifier_evidence
+
+    refusal = {"type": "tool_result", "tool_use_id": "r", "is_error": True,
+               "content": "<tool_output tool='shell' id=dd>\nERROR: shell command was not approved; "
+                          "no command was run\n</tool_output dd>"}
+    crash = {"type": "tool_result", "tool_use_id": "x", "is_error": True,
+             "content": "<tool_output tool='compute' id=ee>\nERROR: 'simplify' requires sympy.\n</tool_output ee>"}
+    evidence = _verifier_evidence([{"role": "user", "content": [refusal, crash]}])
+    assert "not approved; no command was run" in evidence
+    assert "requires sympy" not in evidence  # an ordinary failure still supports nothing
+
+
 @pytest.mark.asyncio
 async def test_tool_output_shield_error_withholds_content_and_is_observable(tmp_path, caplog):
     """Configured screening must finish before content reaches any consumer.
@@ -2199,3 +2241,47 @@ async def test_parallel_path_cancellation_stops_the_run_only_when_the_goal_was_c
     result = await agent.run()
     assert result.stop_kind != "cancelled" and result.final == "done"
     _assert_no_orphan_tool_use(llm.last_messages)
+
+
+class TestFilesNamedInTheAnswer:
+    ACCEPT = '{"confidence":0.95,"accepts":true,"critique":"ok","issues":[]}'
+
+    @pytest.mark.asyncio
+    async def test_a_named_workspace_file_is_handed_over_before_the_answer(
+        self, ctx, fake_llm, make_llm_response,
+    ):
+        # Live: asked for an Excel file, the agent found one an earlier task
+        # left and answered "the spreadsheet is ready for download" without
+        # handing it over, so the person had nothing to download.
+        from maverick import task_files
+
+        (Path(ctx.sandbox.workdir) / "rent.xlsx").write_bytes(b"PK\x03\x04 workbook bytes")
+        fake_llm.scripted = [
+            make_llm_response(text="FINAL: Your spreadsheet rent.xlsx is ready for download."),
+            make_llm_response(tool_calls=[ToolCall(id="d1", name="deliver_file", input={"path": "rent.xlsx"})]),
+            make_llm_response(text="FINAL: Your spreadsheet rent.xlsx is ready for download."),
+            make_llm_response(text=self.ACCEPT),
+        ]
+        result = await Agent(ctx=ctx, role="orchestrator", brief="make the rent spreadsheet").run()
+        assert result.error is None and "rent.xlsx" in result.final
+        nudge = [m for m in fake_llm.calls[1]["messages"] if m.get("role") == "user"][-1]["content"]
+        assert "deliver_file" in str(nudge) and "rent.xlsx" in str(nudge)
+        assert [f.name for f in task_files.files_for(ctx.world, ctx.goal_id)] == ["rent.xlsx"]
+
+    @pytest.mark.asyncio
+    async def test_an_answer_naming_no_undelivered_workspace_file_is_not_sent_back(
+        self, ctx, fake_llm, make_llm_response,
+    ):
+        fake_llm.scripted = [make_llm_response(text="FINAL: See payroll.csv (your attachment) and notes.md."),
+                             make_llm_response(text=self.ACCEPT)]
+        result = await Agent(ctx=ctx, role="orchestrator", brief="summarize").run()
+        assert result.error is None and len(fake_llm.calls) == 2
+
+
+def test_deliver_file_is_shown_to_every_role_up_front():
+    # The instructions and the answer check tell the agent to call
+    # deliver_file; deferred loading hid it until find_tools unlocked it.
+    from maverick.tools import core_tool_names
+
+    for role in ("orchestrator", "analyst", "writer", "coder", "worker"):
+        assert "deliver_file" in core_tool_names(role), role

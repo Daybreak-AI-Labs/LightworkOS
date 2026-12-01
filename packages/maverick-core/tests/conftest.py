@@ -15,9 +15,28 @@ import hashlib
 import os
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import pytest
 from maverick.llm import LLMResponse, ToolCall  # noqa: F401 - re-exported for tests
+
+
+@pytest.fixture
+def pricing_date(monkeypatch):
+    """Set the date for pricing lookups without changing other clocks."""
+    from maverick import pricing
+
+    def set_date(as_of: str) -> None:
+        current = datetime.fromisoformat(as_of)
+
+        class PricingClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return current.replace(tzinfo=tz)
+
+        monkeypatch.setattr(pricing, "datetime", PricingClock)
+
+    return set_date
 
 
 @pytest.fixture
@@ -320,3 +339,13 @@ def fake_llm() -> FakeLLM:
 @pytest.fixture
 def make_llm_response():
     return make_response
+
+
+@pytest.fixture(autouse=True)
+def _container_image_already_present(request, monkeypatch):
+    """Container backend tests script every engine call they expect, so the
+    image check that runs before a command (sandbox.image_pull) reads as already
+    satisfied here. Its own behaviour is tested in test_sandbox_image_pull.py."""
+    if request.module.__name__.rsplit(".", 1)[-1] == "test_sandbox_image_pull":
+        return
+    monkeypatch.setattr("maverick.sandbox.image_pull.missing_image_note", lambda *a, **k: None)

@@ -49,7 +49,7 @@ def create_consent_application_scanner_page_router(
         response_class=HTMLResponse,
         include_in_schema=False,
     )
-    async def workbench(request: Request) -> HTMLResponse:
+    def workbench(request: Request) -> HTMLResponse:
         # The workbench controls only the active tenant's records. Tenant role
         # resolution is intentionally authoritative, including local demotions.
         require_permission(request, "view")

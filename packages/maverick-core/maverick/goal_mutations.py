@@ -72,17 +72,32 @@ def _record(execute, encode, goal_id, kind, operation_id, actor, digest, result)
 
 
 def edit_result(world, goal_id: int, *, text: str, expected_updated_at: float,
-                operation_id: str, actor: str) -> dict:
+                operation_id: str, actor: str, final_attachment_id: int | None = None) -> dict:
     """Change result only; preserve prior versions and revoke approval atomically."""
-    digest = _fingerprint({"text": text, "expected_updated_at": expected_updated_at})
+    selection = {} if final_attachment_id is None else {"final_attachment_id": final_attachment_id}
+    digest = _fingerprint({"text": text, "expected_updated_at": expected_updated_at, **selection})
     with _transaction(world, goal_id) as (execute, encode, decode, postgres, _tenant):
         old_receipt = _receipt(execute, decode, goal_id, "result", operation_id, actor, digest)
         if old_receipt is not None:
             return old_receipt
-        row = execute("SELECT result,status,updated_at FROM goals WHERE id=?", (goal_id,)).fetchone()
+        row = execute("SELECT result,status,updated_at,completed_at FROM goals WHERE id=?", (goal_id,)).fetchone()
         if row is None or row[1] != "done" or float(row[2]) != expected_updated_at:
             raise GoalMutationConflict("The result changed or the task is not finished. Review the current result.")
         original = decode(row[0]) or ""
+        if final_attachment_id is not None:
+            from .task_files import EVENT_AGENT, EVENT_KIND
+
+            completed_at = row[3]
+            attachment = None
+            if final_attachment_id:
+                saved = execute("SELECT sha256 FROM attachments WHERE id=? AND goal_id=? AND created_at>?",
+                                (final_attachment_id, goal_id, completed_at)).fetchone()
+                if not saved:
+                    raise GoalMutationConflict("Choose a file attached to this task after it finished.")
+                attachment = {"id": final_attachment_id, "sha256": str(saved[0])}
+            content = json.dumps({"completed_at": completed_at, "final_attachment": attachment}, sort_keys=True)
+            execute("INSERT INTO goal_events(goal_id,agent,kind,content,ts) VALUES(?,?,?,?,?)",
+                    (goal_id, EVENT_AGENT, EVENT_KIND, encode(content, "goal_events.content"), time.time()))
         maximum = "GREATEST" if postgres else "MAX"
         execute("UPDATE goals SET result=?, updated_at=" + maximum + "(updated_at + 0.000001, ?) "
                 "WHERE id=? AND status='done' AND updated_at=?",
@@ -101,7 +116,7 @@ def edit_result(world, goal_id: int, *, text: str, expected_updated_at: float,
                 (goal_id, "markdown", title, encode(text), version + 1, revision))
         execute("DELETE FROM signoffs WHERE goal_id=?", (goal_id,))
         result = {"revision": revision, "version": version + 1, "actor": actor,
-                  "source": "human edit", "original": original, "text": text, "replayed": False}
+                  "source": "human edit", "original": original, "text": text, "replayed": False, **selection}
         _record(execute, encode, goal_id, "result", operation_id, actor, digest, result)
         return result
 

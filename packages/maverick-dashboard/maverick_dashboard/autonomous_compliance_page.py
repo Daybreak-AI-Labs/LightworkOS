@@ -102,7 +102,7 @@ def create_autonomous_compliance_page_router(
     router = APIRouter(tags=["autonomous-compliance"])
 
     @router.get(PAGE_PATH, response_class=HTMLResponse, include_in_schema=False)
-    async def landing(request: Request) -> Response:
+    def landing(request: Request) -> Response:
         require_permission(request, "view")
         if any(
             key not in {"theme", "density", "font", "lang"}

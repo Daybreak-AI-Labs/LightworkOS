@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import errno
 import os
+import re
 import stat
 from contextlib import contextmanager
 from pathlib import Path
@@ -38,6 +39,9 @@ def _safe_resolve(sandbox, user_path: str) -> Path:
         raise ValueError(
             f"path {user_path!r} escapes the workspace"
         ) from e
+    if getattr(sandbox, "shared_workdir", None) is not None:
+        from ..task_workspace import bring_in
+        bring_in(sandbox, candidate)
     return candidate
 
 
@@ -432,10 +436,88 @@ def read_file(sandbox) -> Tool:
     )
 
 
-def write_file(sandbox, goal_id: str | int | None = "default") -> Tool:
+# Binary document formats: text written into one is a file no app can open.
+# Agents asked for an Excel file wrote "placeholder" into a .xlsx and were
+# then confused by it, so write_file refuses and names the tool that makes it.
+_SPREADSHEET_HINT = ("Make Excel files with the `spreadsheet` tool (op write, with rows); if it is "
+                     "not in your tools yet, call find_tools with 'spreadsheet'.")
+_WORD_HINT = ("Write the document as Markdown to a .docx path instead: write_file makes a Word "
+              "document from it.")
+_TEXT_HINT = "Write the content in a text format (.md, .csv or .txt) instead."
+_SLIDES_HINT = ("Write the slides as Markdown to a .pptx path instead (each `#` heading starts a slide): "
+                "write_file makes a PowerPoint deck from it.")
+_IMAGE_HINT = ("For a chart or diagram, write it as SVG to a .svg path instead: SVG is text, opens in any "
+               "browser and can be inserted into Word or PowerPoint. If the person asked for a PNG or JPG, "
+               "deliver the SVG and tell them a PNG could not be made here; do not put the chart in another "
+               "kind of file.")
+_BINARY_DOCUMENTS = {".xlsx": _SPREADSHEET_HINT, ".xlsm": _SPREADSHEET_HINT, ".xls": _SPREADSHEET_HINT,
+                     ".doc": _WORD_HINT, ".ppt": _SLIDES_HINT,
+                     ".zip": _TEXT_HINT, ".png": _IMAGE_HINT, ".jpg": _IMAGE_HINT,
+                     ".jpeg": _IMAGE_HINT, ".gif": _IMAGE_HINT, ".webp": _IMAGE_HINT, ".bmp": _IMAGE_HINT}
+
+
+_SVG_START = re.compile(r"\A\s*(?:<\?xml[^>]*\?>\s*)?(?:(?:<!--.*?-->|<!DOCTYPE[^>]*>)\s*)*<svg[\s>]",
+                        re.IGNORECASE | re.DOTALL)
+
+
+def _svg_refusal(path: str, content: str) -> str | None:
+    """An .svg that is not SVG markup. Asked for a bar chart, an agent wrote
+    Markdown with a Mermaid block to a .svg name and delivered it."""
+    if os.path.splitext(str(path or ""))[1].lower() != ".svg":
+        return None
+    if _SVG_START.match(content or "") and "</svg>" in content.lower():
+        return None
+    return (f"ERROR: an .svg file must be SVG markup, starting with <svg ...> and ending with </svg>; "
+            f"nothing was written to {path!r}. Draw the chart with SVG elements, for example "
+            '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"> with a <rect> for each bar, '
+            "<text> for labels, values and the title, and <line> for the axes. Markdown and Mermaid "
+            "are not SVG.")
+
+
+def _binary_document_refusal(path: str) -> str | None:
+    hint = _BINARY_DOCUMENTS.get(os.path.splitext(str(path or ""))[1].lower())
+    if hint is None:
+        return None
+    return (f"ERROR: write_file writes text, so {path!r} would not open as a document; "
+            f"nothing was written. {hint}")
+
+
+def _write_office(sandbox, target: Path, content: str) -> str:
+    """Markdown or plain text written to a .docx, .pptx or .pdf path, as a real
+    Word document, PowerPoint deck or printable PDF.
+
+    Asked for a Word file, agents wrote Markdown under a .docx.md name and
+    delivered that: the pandoc tool is loaded only on request. Asked for a
+    PowerPoint deck, they had no way to make one without pandoc."""
+    from ..markdown_pdf import UnwritablePdf, pdf_from_markdown
+    from ..markdown_slides import UnwritableSlides, slides_from_markdown
+    from ..markdown_word import UnwritableText, word_answer
+    from ..sandbox.workspace_transfer import WorkspaceTransferError, _write
+
+    root = Path(sandbox.workdir).resolve()
+    relative = target.relative_to(root).as_posix()
+    if any(part.rstrip(" .").casefold() == ".git" for part in relative.split("/")):
+        return "ERROR: refusing to write under .git/"
+    suffix = target.suffix.lower()
+    writers = {".pptx": ("a PowerPoint deck", slides_from_markdown), ".pdf": ("a PDF", pdf_from_markdown),
+               ".docx": ("a Word document", lambda text: word_answer(text, ""))}
+    kind, writer = writers[suffix]
+    try:
+        document = writer(content)
+        _write(root, relative, document, 0o644)
+    except (UnwritableText, UnwritableSlides, UnwritablePdf, OSError, WorkspaceTransferError) as e:
+        return f"ERROR: {e}"
+    return f"wrote {kind} ({len(document)} bytes) to {target} from your Markdown"
+
+
+def write_file(sandbox, goal_id: str | int | None = "default", world=None) -> Tool:
     quota_goal_id = "default" if goal_id is None else goal_id
 
     def fn(args: dict) -> str:
+        refusal = (_binary_document_refusal(args.get("path", ""))
+                   or _svg_refusal(args.get("path", ""), str(args.get("content") or "")))
+        if refusal:
+            return refusal
         try:
             target = _safe_resolve(sandbox, args["path"])
         except ValueError as e:
@@ -447,15 +529,23 @@ def write_file(sandbox, goal_id: str | int | None = "default") -> Tool:
         if not ok:
             return f"ERROR: {msg}"
         content = args["content"]
-        # TOCTOU-safe write: a symlink swapped in after the path check can never
-        # truncate or write content to a file outside the workspace.
-        try:
-            write_text_contained(sandbox, target, content)
-        except (ValueError, PermissionError, OSError) as e:
+        if target.suffix.lower() in (".docx", ".pptx", ".pdf"):
+            result = _write_office(sandbox, target, content)
+        else:
+            # TOCTOU-safe write: a symlink swapped in after the path check can
+            # never truncate or write content to a file outside the workspace.
+            try:
+                write_text_contained(sandbox, target, content)
+                result = f"wrote {len(content)} bytes to {target}"
+            except (ValueError, PermissionError, OSError) as e:
+                result = f"ERROR: {e}"
+        if result.startswith("ERROR"):
             refund(charged, goal_id=quota_goal_id)  # the write did not complete
-            return f"ERROR: {e}"
-        return f"wrote {len(content)} bytes to {target}"
-
+            return result
+        if world is not None:
+            from ..task_files import record
+            record(world, goal_id, sandbox.workdir, target)
+        return result + _totals_note(target, content)
     return Tool(
         name="write_file",
         description=(
@@ -467,7 +557,10 @@ def write_file(sandbox, goal_id: str | int | None = "default") -> Tool:
             "creating NEW files (e.g. a `reproduce.py` script during "
             "LOCALIZE) or for files small enough that a full rewrite "
             "is appropriate. Avoid using write_file on existing "
-            "production code — it's easy to drop content accidentally."
+            "production code — it's easy to drop content accidentally. "
+            "A `.docx` path gets a Word document, a `.pptx` path a PowerPoint deck "
+            "(a slide per `#` heading) and a `.pdf` path a printable PDF, made from "
+            "Markdown content; in Word and PDF a line `\\newpage` starts a new page."
         ),
         input_schema={
             "type": "object",
@@ -494,14 +587,71 @@ def write_file(sandbox, goal_id: str | int | None = "default") -> Tool:
     )
 
 
+def _totals_note(target, content: str) -> str:
+    """A note when a document's tables hold a total its rows do not add
+    to. A quote PDF's grand total missed its own lines; the chat answer and
+    sheets were checked, a document never was. The file is still written."""
+    if target.suffix.lower() not in (".docx", ".pptx", ".pdf", ".md", ".markdown"):
+        return ""
+    from ..figure_totals import answer_issues
+
+    issues = answer_issues(content)
+    if not issues:
+        return ""
+    return ("\nThe totals do not add up: " + " ".join(issues)
+            + " Fix the figures and write the file again before you deliver it.")
+
+
+def deliver_file(sandbox, goal_id: int | None, world) -> Tool:
+    """Hand a workspace file to the person as a download on the task's page."""
+    def fn(args: dict) -> str:
+        if world is None or goal_id is None:
+            return "ERROR: no task to deliver the file to"
+        try:
+            target = _safe_resolve(sandbox, args["path"])
+        except (KeyError, ValueError) as e:
+            return f"ERROR: {e}"
+        if not target.is_file():
+            return f"ERROR: {args['path']} is not a file in the workspace"
+        from ..task_files import MAX_DOWNLOAD_BYTES, record
+        saved = record(world, goal_id, sandbox.workdir, target, delivered=True)
+        if saved is None:
+            return (f"ERROR: {args['path']} could not be offered (it must be a regular file "
+                    f"inside the workspace, at most {MAX_DOWNLOAD_BYTES // (1024 * 1024)} MB)")
+        return (f"{saved.name} ({saved.size} bytes) is now a download on the task's page. "
+                "Mention its file name in your answer; do not paste a file path or link.")
+
+    return Tool(
+        name="deliver_file",
+        description=(
+            "Give the person a file you made in the workspace, as a download on the "
+            "task's page. Files you save with write_file or str_replace_editor are "
+            "offered automatically; use this for a file a command or script created "
+            "(for example a chart, a spreadsheet or a zip). The page serves the file "
+            "exactly as it is now. A Markdown or text draft of a Word, PowerPoint or "
+            "PDF file you made under the same name, or a script you wrote beside such a "
+            "file, is not offered unless you deliver it."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"path": {"type": "string",
+                                    "description": "Workspace-relative path of the file."}},
+            "required": ["path"],
+        },
+        fn=fn,
+    )
+
+
 def list_dir(sandbox) -> Tool:
     def fn(args: dict) -> str:
         try:
             target = _safe_resolve(sandbox, args.get("path", "."))
         except ValueError as e:
             return f"ERROR: {e}"
+        from ..task_workspace import SHARED_NOTE, shared_count_note, shared_listing
+        shared = shared_listing(sandbox, target)
         if not target.exists():
-            return f"ERROR: {target} not found"
+            return "\n".join([SHARED_NOTE, *shared]) if shared else f"ERROR: {target} not found"
         if not target.is_dir():
             return f"ERROR: {target} is not a directory"
         # Mirror read_file's opaque-mode gate: list_dir was the unguarded twin,
@@ -525,6 +675,12 @@ def list_dir(sandbox) -> Tool:
                     for entry in sorted(it, key=lambda e: e.name)
                 ]
             result = "\n".join(entries) if entries else "(empty)"
+            if shared and args.get("shared"):
+                result += "\n\n" + "\n".join([SHARED_NOTE, *shared])
+            elif shared:
+                # Names only on request: shown the person's files, agents asked
+                # whether to build on them instead of doing the task.
+                result += "\n\n" + shared_count_note(len(shared))
         except (PermissionError, OSError) as e:
             result = f"ERROR: {e}"
         finally:
@@ -539,7 +695,10 @@ def list_dir(sandbox) -> Tool:
         description="List files in a directory.",
         input_schema={
             "type": "object",
-            "properties": {"path": {"type": "string", "default": "."}},
+            "properties": {"path": {"type": "string", "default": "."},
+                           "shared": {"type": "boolean",
+                                      "description": ("Also name the files the person keeps in the shared "
+                                                      "workspace. Only when the request refers to their files.")}},
         },
         fn=fn,
         parallel_safe=True,

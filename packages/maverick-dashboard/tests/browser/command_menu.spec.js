@@ -150,6 +150,7 @@ test('pages are pinned and unpinned from the page and the command menu, reordere
   await expect(pins.locator('li')).toHaveCount(3);
   const toggle = page.locator('#page-pin-toggle');
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('#shell-more > summary').click();
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(pins.locator('a[href="/overview"]')).toBeVisible();

@@ -11,7 +11,7 @@ for(const width of [320,390,768])for(const mode of [
   // preference route. It is 125% root text, not an OS scaling qualification.
   await page.setViewportSize({width:1280,height:900});await page.goto('/chat');
   await expect(page.locator('#navfinder-dialog')).toHaveAttribute('data-navfinder-ready','true');
-  await page.locator('#prefs-menu > summary').click();await page.locator('#prefs-device-only').check();
+  await page.locator('#shell-more > summary').click();await page.locator('#prefs-menu > summary').click();await page.locator('#prefs-device-only').check();
   const saved=page.waitForResponse(response=>response.request().method()==='POST'
     &&new URL(response.url()).pathname==='/api/v1/preferences/display');
   await page.locator('[data-ui-preference="text_size"]').selectOption(mode.size);

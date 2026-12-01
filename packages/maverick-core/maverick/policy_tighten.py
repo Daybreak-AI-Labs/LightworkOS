@@ -284,8 +284,9 @@ TENANT_RULES: dict[str, dict[str, tuple]] = {
         "goal_risk_require_human": ("rank", "never", ("medium", "high", ("never", "")), "high"),
     },
     "capabilities": {
-        **dict.fromkeys(("computer_use", "browser", "web_search", "mobile_tools", "ros", "code_exec"),
+        **dict.fromkeys(("computer_use", "browser", "mobile_tools", "ros", "code_exec"),
                         ("permission", False, (), None)),
+        "web_search": ("permission", True, (), None),
         "enforce": ("protection", False, (), None),
         "per_call_tokens": ("protection", False, (), None),
         "per_call_token_ttl": _consumer("capabilities.per_call_token_ttl", 30),
@@ -301,6 +302,8 @@ TENANT_RULES: dict[str, dict[str, tuple]] = {
         "allow_root": ("permission", False, (), None),
         "reuse_container": ("permission", False, (), None),
         "cross_run_pool": ("permission", False, (), None),
+        # A workspace may turn off contained auto-run, never turn it on.
+        "contained_commands_without_approval": ("permission", False, (), None),
         "run_as_user": _consumer("sandbox.run_as_user", 1000),
         "pids_limit": _consumer("sandbox.pids_limit", 512),
         "memory": _consumer("sandbox.memory", "4g"),
@@ -317,6 +320,8 @@ TENANT_RULES: dict[str, dict[str, tuple]] = {
     "approval": {
         "decision_areas": ("deny_list", list(_DECISION_AREAS), (), None),
         "decision_admin_areas": ("deny_list", list(_DECISION_ADMIN_AREAS), (), None),
+        # A workspace may make its runs ask about every choice, never fewer.
+        "ask_outside_areas": ("protection", False, (), None),
         "decision_expiry_hours": ("limit", _DECISION_EXPIRY.default, (), None),
         "record_checks": _consumer("approval.record_checks", True),
         "require_acknowledgement": _consumer("approval.require_acknowledgement", True),
@@ -471,17 +476,35 @@ def _merge_rules(rules: dict, prefix: str, upper: dict, lower: dict,
     return merged, ignored, fixed
 
 
+def _upper_is_enterprise(upper: dict) -> bool:
+    """Whether the organisation's config turns enterprise mode on."""
+    ent = upper.get("enterprise")
+    if isinstance(ent, dict) and (ent.get("mode") is True or ent.get("require") is True):
+        return True
+    prof = upper.get("profile")
+    if isinstance(prof, dict):
+        name = str(prof.get("name") or "").strip().lower()
+        if name in _ENTERPRISE_ALIASES:
+            return True
+    return False
+
+
 def merge_tenant_section(name: str, upper: dict, lower: dict, deep_merge=None, *,
-                         infrastructure: bool | None = None) -> tuple[dict, list[str], list[str]]:
+                         infrastructure: bool | None = None,
+                         enterprise: bool = False) -> tuple[dict, list[str], list[str]]:
     """Apply ``lower`` (a tenant's section) under ``upper`` (the organisation's).
 
     Returns the merged section, the dotted names of keys whose looser value
     was ignored, and those only the organisation sets (no rule, or an
     organisation value that cannot be compared). ``infrastructure`` says
     whether a workspace may name its own sandbox servers; ``None`` reads the
-    organisation's switch from ``upper``.
+    organisation's switch from ``upper``. ``enterprise`` reflects whether the
+    organisation's config enables enterprise mode (where ``web_search`` defaults
+    to off).
     """
     rules = TENANT_RULES[name]
+    if name == "capabilities" and enterprise:
+        rules = {**rules, "web_search": ("permission", False, (), None)}
     if infrastructure is None:
         infrastructure = name == "sandbox" and workspace_infrastructure(upper)
     if name == "sandbox" and infrastructure:
@@ -511,6 +534,7 @@ def merge_tenant_overlay(upper: dict, lower: dict, deep_merge, *,
             fixed += [f"{name}.{key}" for key in table if key in keys]
             ordinary[name] = {key: value for key, value in table.items() if key not in keys}
     merged = deep_merge(upper, ordinary)
+    enterprise = _upper_is_enterprise(upper)
     ignored: list[str] = []
     for name in TENANT_RULES:
         if name not in lower:
@@ -520,7 +544,8 @@ def merge_tenant_overlay(upper: dict, lower: dict, deep_merge, *,
             ignored.append(name)
             continue
         merged[name], missed, kept = merge_tenant_section(name, section, lower[name], deep_merge,
-                                                          infrastructure=infrastructure)
+                                                          infrastructure=infrastructure,
+                                                          enterprise=enterprise)
         ignored.extend(missed)
         fixed.extend(kept)
     return merged, ignored, fixed

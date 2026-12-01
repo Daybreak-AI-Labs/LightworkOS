@@ -131,12 +131,13 @@ def test_discovery_retains_pricing_evidence_and_caches_truncation(monkeypatch, t
     assert restored["truncated"] is True and restored["models"] == entry["models"]
 
 
-def test_discovery_retains_verified_price_outside_picker_catalog(monkeypatch):
+def test_discovery_retains_verified_price_outside_picker_catalog(monkeypatch, pricing_date):
     from maverick import llm
     from maverick import model_discovery as discovery
     from maverick.budget import _lookup_price_quote
 
     model = "gpt-5.6"
+    pricing_date(llm.MODEL_PRICING_PROVIDER.rates[model].as_of)
     assert model not in llm.MODEL_CATALOG["openai"]
     assert _lookup_price_quote(f"openai:{model}", estimate_only=False).verified
     monkeypatch.setattr(discovery, "discovery_enabled", lambda: True)

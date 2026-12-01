@@ -24,6 +24,7 @@ def _answers(monkeypatch, backend_choice: str, language_choice: str | None):
     it = iter(picks)
     monkeypatch.setattr(wizard, "_q_select", lambda *a, **k: next(it))
     monkeypatch.setattr(wizard, "_q_text", lambda *a, **k: "/tmp/ws")
+    monkeypatch.setattr(wizard, "_q_confirm", lambda message, default=True: default)
     return wizard
 
 
@@ -154,3 +155,37 @@ def test_ssh_asks_which_remote_computers_workspaces_may_choose(monkeypatch):
     monkeypatch.setattr(wizard, "_q_text", lambda *a, **k: "*@build.example.com, -oProxyCommand=x, %r@h, u@[::1]")
     assert wizard._ask_workspace_servers({"backend": "ssh"}) == {
         "backend": "ssh", "workspace_infrastructure": True, "workspace_hosts": ["*@build.example.com", "u@[::1]"]}
+
+
+def test_task_folders_are_on_unless_the_operator_says_no(monkeypatch):
+    # Saying yes writes nothing (the kernel default is on); no writes false.
+    wizard = _answers(monkeypatch, "local  - Subprocess on this machine (fastest, least isolated)", None)
+    assert "task_folders" not in wizard.pick_sandbox()
+    asked: list[str] = []
+    monkeypatch.setattr(wizard, "_q_confirm", lambda message, default=True: asked.append(message) or False)
+    monkeypatch.setattr(wizard, "_q_select", lambda *a, **k: "local  - Subprocess on this machine (fastest, least isolated)")
+    cfg = wizard.pick_sandbox()
+    assert cfg["task_folders"] is False
+    assert any("its own folder" in message for message in asked)
+    lines: list[str] = []
+    wizard._emit_kv(lines, "task_folders", cfg["task_folders"])
+    assert lines == ["task_folders = false"]
+
+
+def test_container_commands_require_explicit_opt_in_in_wizard(monkeypatch):
+    # Default is off: only "yes" writes contained_commands_without_approval = true.
+    wizard = _answers(monkeypatch, "docker - Throwaway Docker container (recommended)", "python     - python:3.12-slim (default)")
+    monkeypatch.setattr(wizard, "_q_confirm", lambda message, default=True: default)
+    assert "contained_commands_without_approval" not in wizard.pick_sandbox()
+    asked: list[str] = []
+    picks = iter(["podman - Throwaway Podman container (rootless)", "python     - python:3.12-slim (default)"])
+    monkeypatch.setattr(wizard, "_q_select", lambda *a, **k: next(picks))
+    monkeypatch.setattr(wizard, "_q_confirm",
+                        lambda message, default=True: asked.append(message) or "without asking" in message or default)
+    cfg = wizard.pick_sandbox()
+    assert cfg["contained_commands_without_approval"] is True and "task_folders" not in cfg
+    assert any("without asking each time" in message for message in asked)
+    monkeypatch.setattr(wizard, "_q_select", lambda *a, **k: "local  - Subprocess on this machine (fastest, least isolated)")
+    asked.clear()
+    assert "contained_commands_without_approval" not in wizard.pick_sandbox()
+    assert not any("without asking" in message for message in asked)

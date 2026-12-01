@@ -1,11 +1,31 @@
 {% extends "chat_base.html" %}
 {% block title %}{{ thread_title or ('Goal #' ~ goal.id) }} · Lightwork{% endblock %}
+{% block conversation_identity %}
+<span class="chat-header-name" lang="und" dir="auto" data-user-content title="{{ thread_title or goal.title }}">{{ thread_title or goal.title }}</span>
+<span class="chat-header-state badge {{ goal.status }}" id="chat-header-state" aria-hidden="true">{{ ui(run_status_label(goal.status, stop.kind if stop else None)) }}</span>
+{% endblock %}
 {% block head_extra %}
 <style>
   /* Goal as a conversation — same column + composer language as /chat, so
      arriving here from the composer reads as the conversation continuing
      rather than a jump to a different screen. */
   .convo { padding-bottom: var(--space-4); }
+  .chat-header-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .chat-header-state { display: none; }
+  @media (max-width: 780px) {
+    .chat-header-state { display: block; width: fit-content; font-size: var(--text-xs); }
+  }
+  .chat-conversation-header:has(#cancel-btn:not([hidden])):not(:has(details[open])) { position: sticky; top: 0; z-index: 2; background: var(--bg); }
+  .chat-conversation-heading { align-items: center; gap: var(--space-2); }
+  .chat-conversation-heading .ask__stop { margin-inline-start: auto; }
+  .chat-message-menu { margin-block: var(--space-1) var(--space-3); width: fit-content; }
+  .chat-message-menu > summary,
+  #attachments-panel > summary { cursor: pointer; color: var(--muted); font-size: var(--text-sm); min-height: 44px; align-content: center; }
+  .chat-message-menu .answer-actions { margin: 0; gap: var(--space-1); }
+  .chat-turn-anchor:focus-visible, #current-request:focus-visible { outline-offset: -2px; }
+  .chat-selected-turn { margin-block: var(--space-3); }
+  #halt-resume-form:not([hidden]) { display: grid; gap: var(--space-2); justify-items: start; }
+  #halt-resume-msg:empty { display: none; }
   .msg--user .bubble__text { white-space: pre-wrap; overflow-wrap: anywhere; }
   .turn__meta { margin: var(--space-2) 0 0; font-size: var(--text-xs); }
 
@@ -189,14 +209,7 @@
   .ask__stop:hover { color: var(--danger); border-color: var(--danger); }
   .ask__stop:disabled { opacity: 0.5; cursor: default; }
   .ask__hint { margin: var(--space-2) 0 0; min-height: 1em; font-size: var(--text-xs); color: var(--muted); }
-  .ask__send {
-    flex: none; width: 40px; height: 40px; border: 0; border-radius: var(--radius-round); cursor: pointer;
-    background: var(--brand); color: var(--brand-fg); display: inline-flex; align-items: center; justify-content: center;
-    transition: background 0.14s ease, transform 0.14s ease;
-  }
-  .ask__send:hover { background: var(--brand-hi); transform: translateY(-1px); }
   .ask__send:active { transform: none; }
-  .ask__send:disabled { opacity: 0.45; cursor: default; transform: none; }
   /* A step waiting on the Approvals page: who decides and by when. */
   .approval-wait {
     margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3);
@@ -305,7 +318,6 @@
 {% endblock %}
 
 {% block chat %}
-{% if display_signed_in %}<p class="print-control"><a class="btn btn--ghost" href="/preferences?thread={{ goal.id }}">{{ ui('Conversation response style') }}</a></p>{% endif %}
 {% macro agent_mark() -%}
       <svg width="16" height="16" viewBox="0 0 22 22" aria-hidden="true">
         <rect x="1" y="1" width="20" height="20" rx="6.5" fill="var(--brand)"/>
@@ -318,135 +330,20 @@
   <p>Printed from your Lightwork workspace</p>
 </header>
 <div class="convo">
+  <header class="chat-conversation-header">
+    <div class="chat-conversation-heading">
+      <h1 lang="und" dir="auto" data-user-content>{{ thread_title or goal.title }}</h1>
+      <span id="status" class="badge {{ goal.status }}" data-status="{{ goal.status }}" data-stop-kind="{{ stop.kind if stop else '' }}">{{ ui(run_status_label(goal.status, stop.kind if stop else None)) }}</span>
+      <span id="chat-run-announcement" class="sr-only" role="status" aria-atomic="true"></span>
+      <button id="cancel-btn" class="btn btn--ghost ask__stop print-control" type="button"{% if not run_open %} hidden{% endif %}{% if not can_operate %} disabled data-permission-disabled="1"{% endif %}>{{ ui('Stop task') }}</button>
+    </div>
+    <details class="chat-task-tools print-control">
+      <summary>{{ ui('Conversation details') }}</summary>
+      {% if display_signed_in %}<p class="print-control"><a class="btn btn--ghost" href="/preferences?thread={{ goal.id }}">{{ ui('Conversation response style') }}</a></p>{% endif %}
   {% from "_task_tabs.html" import task_tabs %}
   {{ task_tabs(goal, 'result') }}
-  <p class="print-control"><button type="button" class="btn btn--ghost" data-copilot-toggle
-      aria-controls="mv-copilot" aria-expanded="false">{{ ui('Ask Copilot about this task') }}</button></p>
-  <div id="earlier-history" data-goal="{{ goal.id }}" data-before="{{ thread_turns[0].id if thread_turns else '' }}">
-    <button type="button" class="btn btn--ghost" id="history-load">{{ ui('Load earlier conversation') }}</button>
-    <p id="history-status" role="status" aria-live="polite">{{ ui('Earlier conversation is loaded in pages.') }}</p>
-    <div id="history-turns"></div>
-  </div>
-  {% if latest_chat_goal_id and latest_chat_goal_id != goal.id %}
-  <p class="muted" id="newer-chat-turn">{{ ui('You are viewing an earlier message.') }}
-    <a href="/chat/goal/{{ latest_chat_goal_id }}">{{ ui('Open the latest message in this chat') }}</a>.</p>
-  {% endif %}
-  {% if submission and (goal.status == 'draft' or submission.detail.coverage) %}
-  <section class="panel" id="submission-status" role="status">
-    {% if goal.status == 'draft' %}<h2>{{ ui('Submission saved as a draft') }}</h2>{% endif %}
-    <p>{{ submission.detail.message }}</p>
-    {% if submission.detail.coverage %}
-    <ul>{% for item in submission.detail.coverage %}<li><bdi lang="und" dir="auto" data-user-content>{{ item.filename }}</bdi>: {% if item.status in ('ready', 'admitted', 'complete', 'ok') %}{{ ui("Readable text ready") }}{% elif item.status in ('pending', 'queued') %}{{ ui("Still being read") }}{% else %}{{ ui("Could not be read ({status})", status=item.status|humanize|lower) }}{% endif %}</li>{% endfor %}</ul>
-    {% endif %}
-    {% if goal.status == 'draft' and can_operate %}
-    {% if submission_files_saved %}
-    <p>{{ ui('AI work has not started. If all your files uploaded, try preparing the task again from this saved draft.') }}</p>
-    <form method="post" action="/chat/goal/{{ goal.id }}/recover-submission">
-      <button id="recover-submission-btn" class="btn" type="submit"{% if not can_operate %} disabled data-permission-disabled="1"{% endif %}>{{ ui('Retry preparation') }}</button>
-    </form>
-    {% endif %}
-    <form method="post" action="/chat/goal/{{ goal.id }}/discard-draft">
-      <button id="discard-draft-btn" class="btn btn--ghost" type="submit"{% if not can_operate %} disabled data-permission-disabled="1"{% endif %}>{{ ui('Discard draft') }}</button>
-    </form>
-    {% endif %}
-  </section>
-  {% endif %}
-  {# Hidden source of truth for the page script: the shared word for the run
-     (run_status.py), which the script replaces with the live one. #}
-  <span id="status" class="badge {{ goal.status }}" data-status="{{ goal.status }}" data-stop-kind="{{ stop.kind if stop else '' }}" hidden>{{ run_status_label(goal.status, stop.kind if stop else None) }}</span>
-
-  {# Earlier turns of this chat: what was asked before, and what Lightwork answered. #}
-  {% for t in thread_turns or [] %}
-    {% if t.role == 'user' %}
-  <div class="msg msg--user">
-    <div class="bubble"><div class="bubble__text" lang="und" dir="auto" data-user-content>{{ t.content }}</div></div>
-  </div>
-  {% for exchange in (thread_questions or {}).get(t.goal_id, []) %}
-  <div class="qa">
-    <p class="qa__q" lang="und" dir="auto" data-user-content>{{ exchange.question }}</p>
-    <div class="msg msg--user"><div class="bubble" lang="und" dir="auto" data-user-content>{{ exchange.answer }}</div></div>
-  </div>
-  {% endfor %}
-    {% else %}
-  <div class="msg msg--agent" data-chat-code-goal="{{ t.goal_id }}" data-chat-code-turn="{{ t.id }}">
-    <div class="agent__label">{{ agent_mark() }} Lightwork</div>
-    {% set historical_stop = (thread_stop_notes or {}).get(t.id) %}
-    {% if historical_stop %}
-    <section class="halt-card" role="status">
-      <p>{{ historical_stop.message }}</p>
-      {% if historical_stop.action %}<p>{{ historical_stop.action }}</p>{% endif %}
-      {% if t.goal_id %}<a class="btn btn--ghost" href="/chat/goal/{{ t.goal_id }}">{{ ui('Open task') }}</a>{% endif %}
-    </section>
-    {% else %}
-    <div class="prose" lang="und" dir="auto" data-user-content data-markdown>{{ t.content }}</div>
-    <div class="answer-actions" role="group" aria-label="Earlier answer actions">
-      <button type="button" class="btn btn--ghost turn-copy">Copy answer</button>
-      <button type="button" class="btn btn--ghost turn-print">Print conversation</button>
-      {% if t.goal_id %}
-      {% set download = (thread_downloads or {}).get(t.id, {}) %}
-      {% if download.allowed %}<a class="btn btn--ghost" href="/chat/goal/{{ t.goal_id }}/download.docx?turn_id={{ t.id }}">{{ ui('Download Word document') }}</a>
-      <a class="btn btn--ghost" href="/chat/goal/{{ t.goal_id }}/download.md?turn_id={{ t.id }}">{{ ui('Download Markdown') }}</a>{% endif %}
-      <a class="btn btn--ghost" href="/chat/goal/{{ t.goal_id }}">Open answer</a>
-      {% if can_operate %}<button type="button" class="btn btn--ghost" data-chat-message-action="branch" data-goal="{{ t.goal_id }}" data-turn="{{ t.id }}"{% if run_open %} disabled{% endif %}>Branch from here</button>{% endif %}
-      {% if download.note %}<span class="muted">{{ download.note }}</span>{% endif %}
-      {% endif %}
-      <span class="muted turn-copy-status" role="status" aria-live="polite"></span>
-    </div>
-    <textarea class="turn-copy-source" hidden aria-label="Earlier answer text to copy">{{ t.content }}</textarea>
-    {% endif %}
-  </div>
-    {% endif %}
-  {% endfor %}
-
-  <div class="msg msg--user">
-    <div class="bubble">
-      {# A sample task's description is the run's file instructions
-         (maverick.sample_outcomes.goal_description starts with SAMPLE_RULE);
-         the person asked only for the task itself. #}
-      {% if goal.title.startswith('Sample: ') and (goal.description or '').startswith('This task runs on bundled sample data.') %}
-      <div class="bubble__title" lang="und" dir="auto" data-user-content>{{ goal.title }}</div>
-      <div class="bubble__desc">{{ ui('Runs on made-up sample files. Everything it produces is marked as sample data.') }}</div>
-      {% elif goal.description and goal.description.startswith(goal.title) %}
-      <div class="bubble__text" lang="und" dir="auto" data-user-content>{{ goal.description }}</div>
-      {% else %}
-      <div class="bubble__title" lang="und" dir="auto" data-user-content>{{ goal.title }}</div>
-      {% if goal.description and goal.description != goal.title %}
-      <div class="bubble__desc" lang="und" dir="auto" data-user-content>{{ goal.description }}</div>
-      {% endif %}
-      {% endif %}
-    </div>
-  </div>
-
-  {% if goal.id == latest_chat_goal_id %}<div class="answer-actions print-control" role="group" aria-label="Saved message actions">
-    <button type="button" class="btn btn--ghost" data-chat-message-action="edit" data-goal="{{ goal.id }}"{% if not can_operate %} disabled data-permission-disabled="1"{% elif run_open %} disabled{% endif %}>Edit and resend</button>
-    <button type="button" class="btn btn--ghost" data-chat-message-action="retry" data-goal="{{ goal.id }}"{% if not can_operate %} disabled data-permission-disabled="1"{% elif run_open %} disabled{% endif %}>Try again</button>
-    <button type="button" class="btn btn--ghost" data-chat-message-action="branch" data-goal="{{ goal.id }}"{% if not can_operate %} disabled data-permission-disabled="1"{% elif run_open %} disabled{% endif %}>Branch from here</button>
-  </div>{% endif %}
-  {% include "_chat_message_actions.html" %}
-
-  <details id="attachments-panel" style="display: none; margin: var(--space-2) 0;">
-    <summary style="cursor: pointer; color: var(--muted); font-size: var(--text-sm); width: max-content;">
-      📎 {{ ui('Attachments') }} (<span id="attachments-count" data-product-number="0">0</span>)
-    </summary>
-    <ul id="attachments-list" style="list-style: none; margin: var(--space-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1);"></ul>
-    <div style="display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2);">
-      <button type="button" id="attach-add-btn" class="btn btn--ghost"{% if not can_operate %} disabled data-permission-disabled="1"{% endif %}>{{ ui('+ Add file') }}</button>
-      <input type="file" id="attach-add" multiple aria-label="{{ ut('Add files to this task') }}"
-             tabindex="-1"
-             style="position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0;"{% if not can_operate %} disabled data-permission-disabled="1"{% endif %} />
-      <span id="attach-msg" role="status" aria-live="polite" class="muted" style="font-size: var(--text-xs);"></span>
-    </div>
-  </details>
-
-  <div class="msg msg--agent">
-    <div class="agent__label">
-      <svg width="16" height="16" viewBox="0 0 22 22" aria-hidden="true">
-        <rect x="1" y="1" width="20" height="20" rx="6.5" fill="var(--brand)"/>
-        <circle cx="11" cy="11" r="3.2" fill="none" stroke="#fff" stroke-width="1.8"/>
-      </svg>
-      Lightwork
-    </div>
     <p class="print-control"><a href="/my-work">{{ ui('View my background work') }}</a></p>
+    <p class="print-control"><button type="button" id="show-task-attachments" class="btn btn--ghost">{{ ui('Files attached to this task') }}</button></p>
     <details class="print-control"><summary>{{ ui('Organize this conversation') }}</summary>
       <p>{{ ui('Names, pins and archive status apply to all its turns. Archive hides it from recents without deleting task or audit history; workspace retention still applies. You can pin up to 20 conversations.') }}</p>
       <form id="conversation-organization" data-goal="{{ goal.id }}" data-context="{{ conversation_context }}" data-draft-recovery="off">
@@ -460,56 +357,13 @@
       </form>
       <a href="/conversations">{{ ui('Browse, search and restore archived conversations') }}</a>
     </details>
-    <script src="/static/lightwork-conversation-organization.js" defer></script>
-    <p id="task-authority" role="status" data-goal="{{ goal.id }}" data-operate="{{ '1' if can_operate else '0' }}">{% if not can_operate %}This task is read-only for your current account. Permission requests explains who can review access; your draft remains available.{% endif %}</p>
-    <p id="goal-action-msg" role="status" aria-live="polite" class="muted" style="min-height: 1em; margin: 0 0 0.75rem;"></p>
-    <p id="approval-wait" class="approval-wait" role="status" aria-live="polite" hidden></p>
-    <details class="activity" id="work-activity"{% if goal.status == 'draft' %} hidden{% endif %}>
-      <summary class="activity__bar" aria-label="{{ ut('Agent activity — expand to show the full work log') }}">
-        <span class="spinner" id="work-spin" aria-hidden="true"></span>
-        <span class="activity__now is-live" id="work-now">{{ ui('Working…') }}</span>
-        <span class="activity__meta" id="work-meta"></span>
-        <span class="activity__toggle">{{ ui('Show work') }}
-          <svg class="activity__caret" width="12" height="12" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </span>
-      </summary>
-      <div class="worklog">
-        <div id="events" role="log" aria-live="polite" aria-label="{{ ut('Goal progress') }}" tabindex="0"
-             class="steps" data-steps="0" data-withheld="0"></div>
-        <p id="loading-placeholder" class="muted" aria-busy="true" style="margin: 0;">
-          <span class="spinner" aria-hidden="true"></span> {{ ui('Working…') }}
-        </p>
-        {# Each step above is narrated in plain words; the text Lightwork
-           recorded for it (prompts, tool output) stays here, folded away. #}
-        <details class="raw-trace" id="raw-trace" hidden>
-          <summary>{{ ui('What each step recorded') }}</summary>
-          <p class="muted raw-trace__note">{{ ui('A short record of what each step did.') }}</p>
-          <ol class="raw-trace__list" id="raw-trace-list"></ol>
-        </details>
-      </div>
     </details>
-    <div id="qa-thread" class="qa" aria-live="polite">
-      {% for exchange in answered_questions or [] %}
-      <p class="qa__q" lang="und" dir="auto" data-user-content>{{ exchange.question }}</p>
-      <div class="msg msg--user"><div class="bubble" lang="und" dir="auto" data-user-content>{{ exchange.answer }}</div></div>
-      {% endfor %}
-    </div>
-    <button type="button" id="stream-retry" class="btn btn--ghost" hidden>{{ ui('Reconnect updates') }}</button>
-    <p id="question-status" role="status" aria-live="polite"></p>
-    <button type="button" id="question-retry" class="btn btn--ghost" hidden>{{ ui('Retry loading question') }}</button>
-    <button type="button" id="answer-receipt-check" class="btn btn--ghost" hidden>{{ ui('Check answer receipt') }}</button>
-    <p class="muted print-control">{{ ui('Question answers can include documents, PDFs, images and text. Audio and video need a separately reviewed transcription task.') }}</p>
-    <p id="stream-error" role="alert" class="muted" style="display: none; margin: 0 0 var(--space-4); color: var(--danger);"></p>
-    <p id="answer-refresh-status" class="muted" role="status" aria-live="polite"></p>
-    <button type="button" id="answer-refresh" class="btn btn--ghost" hidden>{{ ui('Refresh saved result and controls') }}</button>
-    {% include "_chat_answer_panel.html" %}
-    <script src="/static/lightwork-answer-panel.js" defer></script>
-    <script src="/static/lightwork-chat-code-actions.js" defer></script>
-    <div id="halt-card" class="halt-card" style="display: none;" data-stop-kind="{{ stop.kind if stop else '' }}" data-resume-mode="{{ stop_progress.mode if stop_progress else 'retry' }}">
+  </header>
+    <div id="halt-card" class="halt-card" {% if not stop or stop.kind == 'decision_waiting' %}hidden{% endif %} data-stop-kind="{{ stop.kind if stop else '' }}" data-resume-mode="{{ stop_progress.mode if stop_progress else 'retry' }}">
       {% set pilot_prepared = stop and stop.kind == 'pilot_prepared' %}
       {% set specialist_setup = stop and stop.kind in ('specialist_setup', 'specialist_needs_web_search', 'specialist_needs_connection') %}
       {% set provider_stop = stop and stop.kind in ('provider_authentication', 'provider_rate_limit', 'provider_model_not_found', 'provider_unavailable', 'provider_connection', 'provider_configuration', 'provider_not_ready') %}
-      <div class="halt-card__title" id="halt-title">{{ ui('Ready to start' if pilot_prepared else "Can't start" if specialist_setup else 'Lightwork stopped') }}</div>
+      <div class="halt-card__title" id="halt-title">{{ ui('Ready to start' if pilot_prepared else "Can't start" if specialist_setup else 'Waiting for your decision' if stop and stop.kind == 'decision_waiting' else 'Lightwork stopped') }}</div>
       {# The reason is the mapped plain-language stop (maverick.stop_reasons),
          never the kernel's raw text; the raw text is admin-only, below. #}
       <p id="halt-reason" class="muted" style="margin: var(--space-1) 0 0;">{{ stop.message if stop else '' }}</p>
@@ -519,7 +373,9 @@
       </p>
       {# Take over with full context: what is done, what is left, and whether
          Resume continues from saved progress (stop_progress.py). #}
-      <div id="halt-progress" class="halt-card__progress"{% if not stop_progress %} hidden{% endif %}>
+      {# A run waiting on a decision continues by itself: no "stopped after"
+         or "Try again starts over" guidance. #}
+      <div id="halt-progress" class="halt-card__progress"{% if not stop_progress or (stop and stop.kind == 'decision_waiting') %} hidden{% endif %}>
         <p id="halt-progress-headline" class="halt-card__headline">{% if stop_progress %}{{ ut(stop_progress.headline.text, **stop_progress.headline['values']) }}{% endif %}</p>
         <div class="halt-card__lists">
           <div>
@@ -558,8 +414,7 @@
         <button id="halt-check-setup" class="btn btn--ghost" type="button">{{ ui('Check setup again') }}</button>
         <span id="halt-setup-message" role="status" aria-live="polite" class="muted"></span>
       </div>
-      <form id="halt-resume-form" class="halt-card__row" data-goal="{{ goal.id }}" data-context="{{ conversation_context }}"{% if specialist_setup %} hidden{% endif %}>
-        <button id="halt-resume" class="btn btn--primary" type="submit"{% if not can_operate %} disabled data-permission-disabled="1"{% endif %}>{{ ui('Review task start' if pilot_prepared else 'Review retry after checking AI' if provider_stop else 'Resume task' if stop_progress and stop_progress.mode == 'resume' else 'Try again') }}</button>
+      <form id="halt-resume-form" class="halt-card__row" data-goal="{{ goal.id }}" data-context="{{ conversation_context }}"{% if specialist_setup or stop and stop.kind == 'decision_waiting' %} hidden{% endif %}>
         <details class="halt-card__budget" id="halt-budget"{% if not stop or stop.kind != 'spending_limit' %} hidden{% endif %}>
           <summary>{{ ui('Set a spending limit for this attempt') }}</summary>
           <div class="field">
@@ -569,8 +424,202 @@
           </div>
         </details>
         <span id="halt-resume-msg" role="status" aria-live="polite" class="muted" style="font-size: var(--text-sm);"></span>
+        <button id="halt-resume" class="btn btn--primary" type="submit" aria-describedby="halt-resume-msg"{% if not can_operate %} disabled data-permission-disabled="1"{% endif %}>{{ ui('Review task start' if pilot_prepared else 'Review retry after checking AI' if provider_stop else 'Resume task' if stop_progress and stop_progress.mode == 'resume' else 'Try again') }}</button>
       </form>{% endif %}
     </div>
+  {% if selected_history_turn %}
+  <section class="chat-selected-turn chat-turn-anchor print-control" id="turn-{{ selected_history_turn.id }}" tabindex="-1">
+    <h2>{{ ui('Selected message') }}</h2>
+    {% if selected_history_turn.stop %}
+      <p>{{ selected_history_turn.stop.message }}</p>
+      {% if selected_history_turn.stop.action %}<p>{{ selected_history_turn.stop.action }}</p>{% endif %}
+    {% else %}
+    <div class="prose" lang="und" dir="auto" data-user-content{% if selected_history_turn.role == 'assistant' %} data-markdown{% endif %}>{{ selected_history_turn.content }}</div>
+    {% endif %}
+    <a href="#current-request">{{ ui('Go to the current request') }}</a>
+  </section>
+  {% endif %}
+  <div id="earlier-history" data-goal="{{ goal.id }}" data-before="{{ thread_turns[0].id if thread_turns else '' }}">
+    <button type="button" class="btn btn--ghost" id="history-load">{{ ui('Load earlier conversation') }}</button>
+    <p id="history-status" role="status" aria-live="polite">{{ ui('Earlier conversation is loaded in pages.') }}</p>
+    <div id="history-turns"></div>
+  </div>
+  {% if latest_chat_goal_id and latest_chat_goal_id != goal.id %}
+  <p class="muted" id="newer-chat-turn">{{ ui('You are viewing an earlier message.') }}
+    <a href="/chat/goal/{{ latest_chat_goal_id }}">{{ ui('Open the latest message in this chat') }}</a>.</p>
+  {% endif %}
+  {% if submission and (goal.status == 'draft' or submission.detail.coverage) %}
+  {% set attachment_reports = submission.detail.coverage or [] %}
+  {% set coverage_warnings = attachment_reports | rejectattr('status', 'in', ('ready', 'admitted', 'complete', 'ok')) | list %}
+  {% if goal.status != 'draft' and not coverage_warnings %}
+  <details class="chat-task-tools print-control" id="submission-status">
+    <summary>{{ ui('Attachment preparation') }}</summary>
+    <ul>{% for item in attachment_reports %}<li><bdi lang="und" dir="auto" data-user-content>{{ item.filename }}</bdi>: {{ ui('Text preparation report available') }}</li>{% endfor %}</ul>
+  </details>
+  {% else %}
+  <section class="panel" id="submission-status" role="status">
+    {% if goal.status == 'draft' %}<h2>{{ ui('Submission saved as a draft') }}</h2>{% endif %}
+    <p>{{ submission.detail.message }}</p>
+    {% if submission.detail.coverage %}
+    <ul>{% for item in submission.detail.coverage %}<li><bdi lang="und" dir="auto" data-user-content>{{ item.filename }}</bdi>: {% if item.status in ('ready', 'admitted', 'complete', 'ok') %}{{ ui("Text preparation report available") }}{% elif item.status in ('pending', 'queued') %}{{ ui("Still being read") }}{% else %}{{ ui("Could not be read ({status})", status=item.status|humanize|lower) }}{% endif %}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if goal.status == 'draft' and can_operate %}
+    {% if submission_files_saved %}
+    <p>{{ ui('AI work has not started. If all your files uploaded, try preparing the task again from this saved draft.') }}</p>
+    <form method="post" action="/chat/goal/{{ goal.id }}/recover-submission">
+      <button id="recover-submission-btn" class="btn" type="submit"{% if not can_operate %} disabled data-permission-disabled="1"{% endif %}>{{ ui('Retry preparation') }}</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/chat/goal/{{ goal.id }}/discard-draft">
+      <button id="discard-draft-btn" class="btn btn--ghost" type="submit"{% if not can_operate %} disabled data-permission-disabled="1"{% endif %}>{{ ui('Discard draft') }}</button>
+    </form>
+    {% endif %}
+  </section>
+  {% endif %}
+  {% endif %}
+  {# Earlier turns of this chat: what was asked before, and what Lightwork answered. #}
+  {% for t in thread_turns or [] %}
+    {% if t.role == 'user' %}
+  <div class="msg msg--user chat-turn-anchor" id="turn-{{ t.id }}" tabindex="-1">
+    <div class="bubble"><div class="bubble__text" lang="und" dir="auto" data-user-content>{{ t.content }}</div></div>
+  </div>
+  {% for exchange in (thread_questions or {}).get(t.goal_id, []) %}
+  <div class="qa">
+    <p class="qa__q" lang="und" dir="auto" data-user-content>{{ exchange.question }}</p>
+    <div class="msg msg--user"><div class="bubble" lang="und" dir="auto" data-user-content>{{ exchange.answer }}</div></div>
+  </div>
+  {% endfor %}
+    {% else %}
+  <div class="msg msg--agent chat-turn-anchor" id="turn-{{ t.id }}" tabindex="-1" data-chat-code-goal="{{ t.goal_id }}" data-chat-code-turn="{{ t.id }}">
+    <div class="agent__label">{{ agent_mark() }} Lightwork</div>
+    {% set historical_stop = (thread_stop_notes or {}).get(t.id) %}
+    {% if historical_stop %}
+    <section class="halt-card" role="status">
+      <p>{{ historical_stop.message }}</p>
+      {% if historical_stop.action %}<p>{{ historical_stop.action }}</p>{% endif %}
+      {% if t.goal_id %}<a class="btn btn--ghost" href="/chat/goal/{{ t.goal_id }}">{{ ui('Open task') }}</a>{% endif %}
+    </section>
+    {% else %}
+    <div class="prose" lang="und" dir="auto" data-user-content data-markdown>{{ t.content }}</div>
+    <details class="chat-message-menu print-control">
+      <summary>{{ ui('Answer actions') }}</summary>
+    <div class="answer-actions" role="group" aria-label="{{ ut('Earlier answer actions') }}">
+      <button type="button" class="btn btn--ghost turn-copy">{{ ui('Copy answer') }}</button>
+      <button type="button" class="btn btn--ghost turn-print">{{ ui('Print conversation') }}</button>
+      {% if t.goal_id %}
+      {% set download = (thread_downloads or {}).get(t.id, {}) %}
+      {% if download.allowed %}<a class="btn btn--ghost" href="/chat/goal/{{ t.goal_id }}/download.docx?turn_id={{ t.id }}">{{ ui('Export answer as Word') }}</a>
+      <a class="btn btn--ghost" href="/chat/goal/{{ t.goal_id }}/download.md?turn_id={{ t.id }}">{{ ui('Export answer as Markdown') }}</a>{% endif %}
+      <a class="btn btn--ghost" href="/chat/goal/{{ t.goal_id }}?turn={{ t.id }}#turn-{{ t.id }}">{{ ui('Open answer') }}</a>
+      {% if can_operate %}<button type="button" class="btn btn--ghost" data-chat-message-action="branch" data-goal="{{ t.goal_id }}" data-turn="{{ t.id }}"{% if run_open %} disabled{% endif %}>{{ ui('Branch from here') }}</button>{% endif %}
+      {% if download.note %}<span class="muted">{{ download.note }}</span>{% endif %}
+      {% endif %}
+      <span class="muted turn-copy-status" role="status" aria-live="polite"></span>
+    </div>
+    <textarea class="turn-copy-source" hidden aria-label="{{ ut('Earlier answer text to copy') }}">{{ t.content }}</textarea>
+    </details>
+    {% endif %}
+  </div>
+    {% endif %}
+  {% endfor %}
+
+  <div class="msg msg--user" id="current-request" tabindex="-1">
+    <div class="bubble">
+      {# A sample task's description is the run's file instructions
+         (maverick.sample_outcomes.goal_description starts with SAMPLE_RULE);
+         the person asked only for the task itself. #}
+      {% if goal.title.startswith('Sample: ') and (goal.description or '').startswith('This task runs on bundled sample data.') %}
+      <div class="bubble__title" lang="und" dir="auto" data-user-content>{{ goal.title }}</div>
+      <div class="bubble__desc">{{ ui('Runs on made-up sample files. Everything it produces is marked as sample data.') }}</div>
+      {% elif goal.description and goal.description.lstrip().startswith(goal.title) %}
+      <div class="bubble__text" lang="und" dir="auto" data-user-content>{{ goal.description }}</div>
+      {% else %}
+      <div class="bubble__title" lang="und" dir="auto" data-user-content>{{ goal.title }}</div>
+      {% if goal.description and goal.description != goal.title %}
+      <div class="bubble__desc" lang="und" dir="auto" data-user-content>{{ goal.description }}</div>
+      {% endif %}
+      {% endif %}
+    </div>
+  </div>
+
+  {% if goal.id == latest_chat_goal_id %}
+  <details class="chat-message-menu print-control" id="current-message-actions" data-terminal="{{ '0' if run_open else '1' }}"{% if run_open or not can_operate or stop and stop.kind == 'decision_waiting' %} hidden{% endif %}>
+    <summary>{{ ui('Message actions') }}</summary>
+    <div class="answer-actions" role="group" aria-label="{{ ut('Saved message actions') }}">
+      <button type="button" class="btn btn--ghost" data-chat-message-action="edit" data-goal="{{ goal.id }}"{% if run_open %} disabled{% endif %}>{{ ui('Edit and resend') }}</button>
+      <button type="button" class="btn btn--ghost" data-chat-message-action="retry" data-goal="{{ goal.id }}"{% if run_open %} disabled{% endif %}>{{ ui('Try again') }}</button>
+      <button type="button" class="btn btn--ghost" data-chat-message-action="branch" data-goal="{{ goal.id }}"{% if run_open %} disabled{% endif %}>{{ ui('Branch from here') }}</button>
+    </div>
+  </details>{% endif %}
+  {% include "_chat_message_actions.html" %}
+
+  <details id="attachments-panel" style="display: none; margin: var(--space-2) 0;">
+    <summary style="cursor: pointer; color: var(--muted); font-size: var(--text-sm); width: max-content;">
+      📎 {{ ui('Attachments') }} (<span id="attachments-count" data-product-number="0">0</span>)
+    </summary>
+    <ul id="attachments-list" style="list-style: none; margin: var(--space-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1);"></ul>
+    <div style="display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2);">
+      <button type="button" id="attach-add-btn" class="btn btn--ghost"{% if not can_operate %} disabled data-permission-disabled="1"{% endif %}>{{ ui('+ Add file') }}</button>
+      <input type="file" id="attach-add" multiple aria-label="{{ ut('Add files to this task') }}"
+             tabindex="-1"
+             style="position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0;"{% if not can_operate %} disabled data-permission-disabled="1"{% endif %} />
+      <span id="attach-msg" role="status" aria-live="polite" class="muted" style="font-size: var(--text-xs);"></span>
+    </div>
+  </details>
+
+  <div class="msg msg--agent">
+    <div class="agent__label">
+      <svg width="16" height="16" viewBox="0 0 22 22" aria-hidden="true">
+        <rect x="1" y="1" width="20" height="20" rx="6.5" fill="var(--brand)"/>
+        <circle cx="11" cy="11" r="3.2" fill="none" stroke="#fff" stroke-width="1.8"/>
+      </svg>
+      Lightwork
+    </div>
+    <script src="/static/lightwork-conversation-organization.js" defer></script>
+    <p id="task-authority" role="status" data-goal="{{ goal.id }}" data-operate="{{ '1' if can_operate else '0' }}">{% if not can_operate %}This task is read-only for your current account. Permission requests explains who can review access; your draft remains available.{% endif %}</p>
+    <p id="goal-action-msg" role="status" aria-live="polite" class="muted" style="min-height: 1em; margin: 0 0 0.75rem;"></p>
+    <p id="approval-wait" class="approval-wait" role="status" aria-live="polite" hidden></p>
+    <details class="activity" id="work-activity"{% if goal.status == 'draft' %} hidden{% endif %}>
+      <summary class="activity__bar" aria-label="{{ ut('Agent activity — expand to show the full work log') }}">
+        {% set working = goal.status in ('active', 'running', 'in_progress') %}
+        <span class="spinner" id="work-spin" aria-hidden="true"{% if not working %} hidden{% endif %}></span>
+        <span class="activity__now{% if working %} is-live{% endif %}" id="work-now">{{ ui('Waiting to start' if goal.status == 'pending' else 'Working…' if working else 'Work history') }}</span>
+        <span class="activity__meta" id="work-meta"></span>
+        <span class="activity__toggle">{{ ui('Show work') }}
+          <svg class="activity__caret" width="12" height="12" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+      </summary>
+      <div class="worklog">
+        <div id="events" role="log" aria-live="polite" aria-label="{{ ut('Goal progress') }}" tabindex="0"
+             class="steps" data-steps="0" data-withheld="0"></div>
+        <p id="loading-placeholder" class="muted" style="margin: 0;">
+          {{ ui('Loading work history…') }}
+        </p>
+        {# Each step above is narrated in plain words; the text Lightwork
+           recorded for it (prompts, tool output) stays here, folded away. #}
+        <details class="raw-trace" id="raw-trace" hidden>
+          <summary>{{ ui('What each step recorded') }}</summary>
+          <p class="muted raw-trace__note">{{ ui('A short record of what each step did.') }}</p>
+          <ol class="raw-trace__list" id="raw-trace-list"></ol>
+        </details>
+      </div>
+    </details>
+    <div id="qa-thread" class="qa" aria-live="polite">
+      {% for exchange in answered_questions or [] %}
+      <p class="qa__q" lang="und" dir="auto" data-user-content>{{ exchange.question }}</p>
+      <div class="msg msg--user"><div class="bubble" lang="und" dir="auto" data-user-content>{{ exchange.answer }}</div></div>
+      {% endfor %}
+    </div>
+    <button type="button" id="stream-retry" class="btn btn--ghost" hidden>{{ ui('Reconnect updates') }}</button>
+    <p id="question-status" role="status" aria-live="polite"></p>
+    <button type="button" id="question-retry" class="btn btn--ghost" hidden>{{ ui('Retry loading question') }}</button>
+    <button type="button" id="answer-receipt-check" class="btn btn--ghost" hidden>{{ ui('Check answer receipt') }}</button>
+    <p id="stream-error" role="alert" class="muted" style="display: none; margin: 0 0 var(--space-4); color: var(--danger);"></p>
+    <p id="answer-refresh-status" class="muted" role="status" aria-live="polite"></p>
+    <button type="button" id="answer-refresh" class="btn btn--ghost" hidden>{{ ui('Refresh saved result and controls') }}</button>
+    {% include "_chat_answer_panel.html" %}
+    <script src="/static/lightwork-answer-panel.js" defer></script>
+    <script src="/static/lightwork-chat-code-actions.js" defer></script>
     {% if can_operate %}<details class="panel planning-steps" id="planning-steps" data-goal="{{ goal.id }}">
       <summary>{{ ui('Show planning steps') }}</summary>
       <p class="muted">{{ ui('See how Lightwork would plan this request: it lists the steps, works through each one, then reviews the result and revises the plan if needed. This only shows the plan; the task itself is not changed or restarted. It uses AI, counts toward your spending limits and costs at most $2.00.') }}</p>
@@ -603,10 +652,11 @@
       <a class="btn btn--ghost" href="/goals/{{ goal.id }}/trajectory#goal-export">{{ ui('Download or share full history') }}</a>
       {% if can_operate %}
       <label for="share-scope">{{ ui('What to share') }}</label>
-      <select id="share-scope" class="input" aria-describedby="share-msg">
-        <option value="result" selected>{{ ui('Saved answer and files') }}</option>
+      <select id="share-scope" class="input" aria-describedby="share-scope-note share-msg">
+        <option value="result" selected>{{ ui('Saved answer and artifact previews') }}</option>
         <option value="conversation">{{ ui('Full conversation through this message') }}</option>
       </select>
+      <p id="share-scope-note" class="muted">{{ ui('Saved answer links include readable artifact previews. Native files and attachments stay in the workspace.') }}</p>
       <button type="button" id="share-create" class="btn btn--ghost"{% if goal.status != 'done' or not goal.result %} hidden disabled{% endif %}>{{ ui('Review share link') }}</button>
       <input type="text" id="share-url" class="input" readonly aria-label="{{ ut('Share link') }}"
              style="display: none; max-width: 28rem;">
@@ -648,7 +698,8 @@
      (a follow-up goal run with the earlier turns as context). #}
   <div id="composer" class="ask">
     <p id="chat-read-only" class="muted" role="status"{% if can_operate %} hidden{% endif %}>{{ ui('You can read this conversation. Ask a workspace administrator for permission to send messages or change its work.') }}</p>
-    <div id="conversation-send-options" hidden>
+    <details class="ask__options" id="conversation-send-options" hidden>
+      <summary id="conversation-send-mode-label">{{ ui('Send mode') }}</summary>
       <label for="conversation-send-mode">{{ ui('Use this message to') }}</label>
       <select id="conversation-send-mode" class="input" aria-describedby="conversation-send-explanation"{% if not can_operate %} disabled{% endif %}>
         <option value="guidance" lang="{{ ul('Send guidance to this task') }}">{{ ut('Send guidance to this task') }}</option>
@@ -660,7 +711,15 @@
         <option value="none" lang="{{ ul('Only this message and selected files') }}">{{ ut('Only this message and selected files') }}</option><option value="conversation_snapshot" lang="{{ ul('Include this authorized conversation snapshot') }}">{{ ut('Include this authorized conversation snapshot') }}</option>
       </select>
       <p id="conversation-send-explanation" class="ask__hint"></p>
-    </div>
+    </details>
+    {# A decision this task is waiting for: the Approvals page's own card, for this task only. #}
+    <section class="panel" id="decision-requests" data-goal="{{ goal.id }}" aria-labelledby="decision-requests-title" hidden>
+      <h2 id="decision-requests-title">{{ ui('Lightwork is waiting for your decision') }}</h2>
+      <p class="muted">{{ ui('Choose an option to continue this task.') }}</p>
+      <div class="approval-list" data-decision-list></div>
+      <p role="status" data-decision-status></p>
+    </section>
+    <script src="{{ static_url('lightwork-decisions.js') if static_url is defined else '/static/lightwork-decisions.js' }}" defer></script>
     <div id="question-panel" class="ask__question" style="display: none;" role="alert" aria-live="assertive">
       <p class="ask__eyebrow">{{ ui('Lightwork needs one thing from you') }}</p>
       <p id="question-text" lang="und" dir="auto" data-user-content class="ask__text"></p>
@@ -668,23 +727,17 @@
     {% from "_composer_recovery.html" import composer_recovery with context %}
     {% call composer_recovery(can_create_goal and draft_recovery_context) %}
     <form id="answer-form" class="ask__row" method="post" action="/chat/goal/{{ goal.id }}/reply" enctype="multipart/form-data">
-      <fieldset id="composer-controls" style="display: contents;"{% if not can_operate %} disabled{% endif %}>
       <input type="hidden" name="submission_key" value="{{ submission_key }}" />
-      <details data-task-model-controls style="flex-basis: 100%; min-width: 0;">
-        <summary>{{ ui('AI for the next task') }}</summary>
-        <label>{{ ui('AI model') }}<select class="select" name="task_model" disabled><option value="">{{ ui('Use workspace settings') }}</option></select></label>
-        <label>{{ ui('Thinking depth') }}<select class="select" name="task_effort" disabled><option value="">{{ ui('Use the model’s usual thinking depth') }}</option></select></label>
-        <input type="hidden" name="task_model_context" value="">
-        <p class="muted" role="status">{{ ui('Reading available AI choices…') }}</p>
-        <button type="button" class="btn btn--ghost">{{ ui('Refresh AI choices') }}</button>
-      </details>
       <label id="answer-input-label" class="sr-only" for="answer-input">{{ ui("Your answer to the agent's question, or your next message") }}</label>
-      <textarea id="answer-input" lang="und" dir="auto" data-user-content name="message" rows="1" required
-                placeholder="{{ ut('Lightwork is working… you can type while you wait' if run_open|default(true) else 'Message Lightwork…') }}"
+      <textarea id="answer-input" lang="und" dir="auto" data-user-content name="message" rows="1" required{% if not can_operate %} readonly{% endif %}
+                placeholder="{{ ut('Message Lightwork…') }}"
                 aria-labelledby="answer-input-label"
                 aria-describedby="question-text" class="ask__field"></textarea>
+      <fieldset id="composer-controls" style="display: contents;"{% if not can_operate %} disabled{% endif %}>
       <input type="file" name="files" id="reply-files" multiple aria-label="{{ ut('Attach files to your message') }}" tabindex="-1"
              style="position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0;"{% if not can_operate %} disabled data-permission-disabled="1"{% endif %} />
+      <div data-selected-files hidden></div>
+      <div class="ask__actions">
       <button type="button" id="reply-attach" class="ask__icon" aria-label="{{ ut('Attach files') }}"{% if not can_operate %} disabled data-permission-disabled="1"{% endif %}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M11.7 5.3 6 11a2 2 0 0 1-2.83-2.83l5.66-5.66a3 3 0 0 1 4.24 4.24l-5.65 5.66" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
@@ -692,20 +745,32 @@
               aria-pressed="false" hidden{% if not can_operate %} disabled data-permission-disabled="1"{% endif %}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="6" y="1.5" width="4" height="8" rx="2" stroke="currentColor" stroke-width="1.3"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
       </button>
-      <button id="cancel-btn" class="ask__stop" type="button"{% if not run_open %} hidden{% endif %}{% if not can_operate %} disabled data-permission-disabled="1"{% endif %}>{{ ui('Stop task') }}</button>
-      <button type="submit" id="answer-send" class="ask__send" aria-label="{{ ut('Send') }}"{% if not can_operate %} disabled data-permission-disabled="1"{% endif %}>
+      <span class="chat-action-spacer" aria-hidden="true"></span>
+      <button type="submit" id="answer-send" class="ask__send" aria-label="{{ ut('Start follow-up') }}"{% if not can_operate %} disabled data-permission-disabled="1"{% endif %}>
         <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
           <path d="M9 14.5V4M9 4l-4.5 4.5M9 4l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
+        <span class="chat-send-label">{{ ui('Start follow-up') }}</span>
       </button>
+      </div>
+      <details data-task-model-controls class="ask__options">
+        <summary>{{ ui('Task options') }}</summary>
+        <label>{{ ui('AI model') }}<select class="select" name="task_model" disabled><option value="">{{ ui('Use workspace settings') }}</option></select></label>
+        <label>{{ ui('Thinking depth') }}<select class="select" name="task_effort" disabled><option value="">{{ ui('Use the model’s usual thinking depth') }}</option></select></label>
+        <input type="hidden" name="task_model_context" value="">
+        <p class="muted" role="status">{{ ui('Reading available AI choices…') }}</p>
+        <button type="button" class="btn btn--ghost">{{ ui('Refresh AI choices') }}</button>
+      </details>
       </fieldset>
     </form>
     {% endcall %}
     <p id="composer-hint" class="ask__hint" role="status" aria-live="polite"></p>
+    <button type="button" id="reply-receipt-check" class="btn btn--ghost" hidden>{{ ui('Check whether it was sent') }}</button>
     <p id="composer-run-note" class="ask__hint" role="status" aria-live="polite" hidden></p>
   </div>
 {% endblock %}
 {% block scripts_extra %}
+<script src="{{ asset('lightwork-chat-input.js') }}"></script>
 <script src="/static/lightwork-thread-history.js" defer></script>
 <script src="/static/lightwork-task-model-selection.js" defer></script>
 <script src="/static/lightwork-conversation-inbox.js" defer></script>
@@ -745,6 +810,7 @@
       const placeholderEl = document.getElementById('loading-placeholder');
       const streamErrorEl = document.getElementById('stream-error');
       const statusEl = document.getElementById('status');
+      const headerState = document.getElementById('chat-header-state');
       let resultEl = document.getElementById('result');  // null when structured
       let resultSection = document.getElementById('result-section');
       let deliverableStaleEl = document.getElementById('deliverable-stale');
@@ -805,7 +871,14 @@
       // that file could not load, Stop still follows the working states.
       const specialistSetupKinds = new Set(['specialist_setup', 'specialist_needs_web_search', 'specialist_needs_connection']);
       const RunStatus = window.LightworkRunStatus || {
-        label: function (status, kind) { return status === 'blocked' && specialistSetupKinds.has(kind) ? "Can't start" : ({pending: 'Queued', active: 'Working', running: 'Working', done: 'Done', blocked: 'Paused', failed: 'Failed', cancelled: 'Stopped'}[status] || ''); },
+        label: function (status, kind) {
+          if (status === 'blocked') {
+            if (specialistSetupKinds.has(kind)) return "Can't start";
+            if (kind === 'decision_waiting') return 'Waiting for your decision';
+            if (kind === 'question_waiting') return 'Waiting for your answer';
+          }
+          return {pending: 'Queued', active: 'Working', running: 'Working', done: 'Done', blocked: 'Paused', failed: 'Failed', cancelled: 'Stopped'}[status] || '';
+        },
         stoppable: function (status, asking) { return ['pending', 'active', 'running'].includes(status) || (status === 'blocked' && asking === true); },
         settled: function (status, asking) { return ['done', 'failed', 'cancelled'].includes(status) || (status === 'blocked' && asking !== true); },
         syncRecents: function () { return false; }
@@ -831,12 +904,24 @@
       }
 
       function setStatus(status) {
+        const stopKind = waitingDecision || lastStop?.kind === 'decision_waiting' ? 'decision_waiting'
+          : status === 'blocked' && currentQuestionId != null ? 'question_waiting'
+          : approvalWait && !RunStatus.settled(status) ? 'approval_waiting' : lastStop?.kind;
+        const label = RunStatus.label(status, stopKind);
+        if (RunStatus.settled(currentStatus) && !RunStatus.settled(status)) stopRequested = false;
+        const previous = statusEl.textContent.trim();
         currentStatus = status;
         statusEl.className = 'badge ' + status;
         statusEl.dataset.status = status;
-        const stopKind = lastStop && lastStop.kind;
         statusEl.dataset.stopKind = stopKind || '';
-        cgCopy(statusEl, RunStatus.label(status, stopKind));
+        cgCopy(statusEl, label);
+        if (headerState) {
+          headerState.className = 'chat-header-state badge ' + status;
+          cgCopy(headerState, label);
+        }
+        if (previous !== cgText(label)) {
+          cgCopy(document.getElementById('chat-run-announcement'), 'Task status: {status}', {status: cgText(label)});
+        }
         RunStatus.syncRecents(document, goalId, status, stopKind);
       }
 
@@ -864,10 +949,10 @@
       }
 
       function showHaltCard(stopped) {
-        if (haltCard) haltCard.style.display = stopped ? 'block' : 'none';
+        if (haltCard) haltCard.hidden = !stopped || !!waitingDecision;
         ['planning-steps', 'code-sandbox'].forEach(function (id) {
           const panel = document.getElementById(id);
-          if (panel) panel.hidden = stopped;
+          if (panel) panel.hidden = stopped || waitingDecision;
         });
       }
 
@@ -909,7 +994,7 @@
         note.hidden = !p.remaining_note; if (p.remaining_note) cgCopy(note, p.remaining_note);
         cgCopy(document.getElementById('halt-progress-next'), p.next.text, p.next.values);
         haltCard.dataset.resumeMode = p.mode;
-        box.hidden = false;
+        box.hidden = haltCard.dataset.stopKind === 'decision_waiting';
         document.dispatchEvent(new CustomEvent('lightwork:task-stop-changed'));
       }
 
@@ -918,8 +1003,9 @@
         const setup = specialistSetupKinds.has(s.kind);
         const prepared = s.kind === 'pilot_prepared';
         haltCard.dataset.stopKind = s.kind || '';
+        if (s.kind === 'decision_waiting') { const progressBox = document.getElementById('halt-progress'); if (progressBox) progressBox.hidden = true; }
         const haltTitle = document.getElementById('halt-title');
-        if (haltTitle) cgCopy(haltTitle,prepared ? 'Ready to start' : setup ? "Can't start" : 'Lightwork stopped');
+        if (haltTitle) cgCopy(haltTitle,prepared ? 'Ready to start' : setup ? "Can't start" : s.kind === 'decision_waiting' ? 'Waiting for your decision' : 'Lightwork stopped');
         haltReasonEl.textContent = s.message || 'The task stopped before producing a result.';
         const actionText = document.getElementById('halt-action-text');
         const actionLink = document.getElementById('halt-action-link');
@@ -933,7 +1019,7 @@
         const setupCheck = document.getElementById('halt-setup-check');
         const resumeForm = document.getElementById('halt-resume-form');
         if (setupCheck) setupCheck.hidden = !setup;
-        if (resumeForm) resumeForm.hidden = setup;
+        if (resumeForm) resumeForm.hidden = setup || s.kind === 'decision_waiting' || !!waitingDecision;
         document.dispatchEvent(new CustomEvent('lightwork:task-stop-changed'));
         const budgetLaunch = haltCard.querySelector('[data-budget-launch]');
         if (budgetLaunch) budgetLaunch.hidden = !prepared && s.kind !== 'spending_limit';
@@ -1090,7 +1176,7 @@
       }
 
       async function pollQuestions(reviewChange = false) {
-        if (questionLoading) return;
+        if (questionLoading || stopPending || stopRequested) return;
         questionLoading = true;
         const status = document.getElementById('question-status');
         const retry = document.getElementById('question-retry');
@@ -1104,37 +1190,38 @@
           }
           const j = await r.json();
           if (!Array.isArray(j.open_questions)) throw new Error('The question response could not be read. Retry loading it.');
+          if (stopPending || stopRequested) return;
           const qs = ['cancelled', 'done', 'failed'].includes(currentStatus) ? [] : j.open_questions;
+          const targeted = linkedQuestionId ? qs.find(function (question) { return question.id === linkedQuestionId; }) : null;
+          const chosen = targeted || qs[0];
           if (submitting || (pendingClarification && pendingClarification.unconfirmed)) {
             cgCopy(status,'Check the pending answer receipt before answering another question.');
             return;
           }
-          if (!reviewChange && qs.length && currentQuestionId != null &&
-              (qs[0].id !== currentQuestionId || qs[0].version !== currentQuestionVersion) && answerInput.value.trim()) {
+          if (!reviewChange && chosen && currentQuestionId != null &&
+              (chosen.id !== currentQuestionId || chosen.version !== currentQuestionVersion) && answerInput.value.trim()) {
             questionsFresh = false; retry.hidden = false;
             cgCopy(status,'The current question changed. Your draft is kept. Refresh and review the question before sending it.');
             return;
           }
           questionsFresh = true; if(j.last_answer)cgCopy(status,j.last_answer.file_count===1?'Earlier answer accepted with {count} prepared file on {time}. Any recovered composer draft is kept for you to review.':'Earlier answer accepted with {count} prepared files on {time}. Any recovered composer draft is kept for you to review.',{count:cgNumber(j.last_answer.file_count),time:cgDate(j.last_answer.created_at)});else cgCopy(status,''); retry.hidden = true;
-          if (qs.length) {
+          if (linkedQuestionId && !targeted) cgCopy(status, 'The question linked here is no longer open.');
+          if (chosen) {
             showHaltCard(false);
             progressLoaded = false;
-            const changed = currentQuestionId !== qs[0].id;
-            currentQuestionId = qs[0].id;
-            currentQuestionVersion = qs[0].version;
+            const changed = currentQuestionId !== chosen.id || currentQuestionVersion !== chosen.version;
+            currentQuestionId = chosen.id;
+            currentQuestionVersion = chosen.version;
             questionPanel.style.display = 'block';
-            if (changed) questionText.textContent = qs[0].question;
-            // An alert's "answer" link (#question-panel) lands on the answer box.
-            if (changed && location.hash === '#question-panel') {
-              questionPanel.scrollIntoView({block: 'center'});
-              answerInput.focus({preventScroll: true});
-            }
+            if (changed) questionText.textContent = chosen.question;
           } else {
             currentQuestionId = null;
             questionPanel.style.display = 'none';
             if (currentStatus === 'blocked') renderHalted();
           }
+          if (currentStatus === 'blocked') setStatus(currentStatus);
           syncComposer();
+          focusLinkedQuestion();
         } catch (e) {
           questionsFresh = false;
           cgCopy(status,e.name === 'AbortError' ? 'Loading the question timed out. Your draft has been kept.' : (e.message || 'Could not load the question. Your draft has been kept. Refresh the page and try again.'));
@@ -1142,6 +1229,31 @@
         } finally { clearTimeout(timeout); questionLoading = false; syncComposer(); }
       }
 
+      function questionFromHash() {
+        const match = /^#question-([1-9][0-9]{0,14})$/.exec(location.hash);
+        return match ? Number(match[1]) : null;
+      }
+      let linkedQuestionId = questionFromHash();
+      let followQuestionLink = location.hash === '#question-panel' || linkedQuestionId !== null;
+      function focusLinkedQuestion() {
+        if (!followQuestionLink || currentQuestionId == null || answerInput.matches(':disabled') ||
+            (linkedQuestionId !== null && currentQuestionId !== linkedQuestionId) ||
+            document.readyState !== 'complete') return;
+        requestAnimationFrame(function () {
+          if (!followQuestionLink || currentQuestionId == null || answerInput.matches(':disabled') ||
+              (linkedQuestionId !== null && currentQuestionId !== linkedQuestionId)) return;
+          questionPanel.scrollIntoView({block: 'center'});
+          answerInput.focus({preventScroll: true});
+          followQuestionLink = document.activeElement !== answerInput;
+        });
+      }
+      window.addEventListener('load', focusLinkedQuestion, {once: true});
+      window.addEventListener('hashchange', function () {
+        linkedQuestionId = questionFromHash();
+        followQuestionLink = location.hash === '#question-panel' || linkedQuestionId !== null;
+        if (followQuestionLink) pollQuestions();
+        focusLinkedQuestion();
+      });
       document.getElementById('question-retry').addEventListener('click', function () { pollQuestions(true); });
       const sendBtn = document.getElementById('answer-send');
       const composerHint = document.getElementById('composer-hint');
@@ -1149,6 +1261,23 @@
       const replyAttach = document.getElementById('reply-attach');
       let submitting = false;
       let stopRequested = false;
+      let stopPending = false;
+      let stopOutcomeUnknown = false;
+      let waitingDecision = false;
+      document.addEventListener('lightwork:task-decisions', function (event) {
+        waitingDecision = event.detail.waiting;
+        if (currentStatus === 'blocked') {
+          setStatus(currentStatus);
+          const form = document.getElementById('halt-resume-form');
+          if (form && (waitingDecision || lastStop?.kind === 'decision_waiting')) form.hidden = true;
+          if (waitingDecision) showHaltCard(false);
+        }
+        syncComposer();
+      });
+      document.addEventListener('lightwork:task-decision-saved', function (event) {
+        if (event.detail.resumed) resumeFollowing();
+        else openPollingFallback(true);
+      });
       // A risky step parked on the Approvals page (see approval_waits.py).
       let approvalWait = null, approvalWaitLoading = false;
       const approvalWaitEl = document.getElementById('approval-wait');
@@ -1194,19 +1323,22 @@
             link.textContent = cgText('Open the Approvals page');
             approvalWaitEl.append(text, ' ', link);
           }
-          const now = document.getElementById('work-now');
-          if (now && !done) cgCopy(now, approvalWait ? 'Waiting for approval…' : 'Working…');
+          if (approvalWait) statusEl.dataset.approvalWait = 'true';
+          else delete statusEl.dataset.approvalWait;
         }
-        if (changed) syncComposer();
+        if (changed) {
+          setStatus(currentStatus);
+          syncComposer();
+        }
       }
       async function pollApprovalWait() {
         if (approvalWaitLoading || !approvalWaitEl) return;
-        if (done) { showApprovalWait(null); return; }
+        if (done || stopPending || stopRequested) { showApprovalWait(null); return; }
         approvalWaitLoading = true;
         try {
           // A refusal or a redirect keeps what is shown; the next tick retries.
           const j = await window.mvFetchJSON('/api/v1/goals/' + goalId + '/approval-wait', {cache: 'no-store', onAccess: function () {}, accessStatuses: []});
-          showApprovalWait(!done && Array.isArray(j.waiting) && j.waiting.length ? j.waiting[0] : null);
+          showApprovalWait(!done && !stopPending && !stopRequested && Array.isArray(j.waiting) && j.waiting.length ? j.waiting[0] : null);
         } catch (_) { /* the next tick retries */ } finally { approvalWaitLoading = false; }
       }
       let questionsFresh = false;
@@ -1243,68 +1375,137 @@
         // Stop is there in every working state (queued, working, paused for
         // your answer) and gone once the run is over or has already stopped.
         const stoppable = !(lastStop && specialistSetupKinds.has(lastStop.kind)) &&
-          RunStatus.stoppable(currentStatus, asking);
+          RunStatus.stoppable(currentStatus, asking || waitingDecision);
         const inbox = window.mvConversationInbox;
         const inboxReady = !!(inbox && inbox.available);
         if (replyAttach) { replyAttach.disabled = !canOperate; replyAttach.title = cgText(asking ? 'Attach a document, PDF, image or text file to your answer' : 'Attach files to your next message'); }
         if (replyFiles) replyFiles.disabled = !canOperate;
+        const waiting = !!waitingDecision || !!approvalWait || stopPending || (stopRequested && !done);
         answerInput.placeholder = cgText(asking ? 'Reply to Lightwork…'
-          : running ? (inboxReady ? 'Add guidance, queue the next task, or start separate work…' : 'Lightwork is working… you can type while you wait')
-          : 'Message Lightwork…');
-        if (sendBtn) sendBtn.disabled = !canOperate || (running && !inboxReady);
-        if (inbox) inbox.updateComposer({asking:asking,running:running,status:currentStatus});
+          : currentStatus === 'pending' ? 'Write a draft…' : 'Message Lightwork…');
+        if (sendBtn) {
+          sendBtn.disabled = !canOperate || waiting || checkingReply || (running && !inboxReady);
+          const label = asking ? 'Answer question' : running ? 'Send' : 'Start follow-up';
+          cgCopy(sendBtn.querySelector('.chat-send-label'), label);
+          sendBtn.setAttribute('aria-label', cgText(label));
+        }
+        if (inbox) inbox.updateComposer({asking:asking,running:running,status:currentStatus,locked:!canOperate || waiting || checkingReply});
         cancelBtn.hidden = !stoppable || !canOperate;
-        cancelBtn.disabled = !stoppable || stopRequested || !canOperate;
+        cancelBtn.disabled = !stoppable || stopPending || stopRequested || !canOperate;
         const runNote = document.getElementById('composer-run-note');
         if (runNote) {
           // Say why Send is unavailable while the task works, and where Stop is.
-          const explain = running && !inboxReady && canOperate && stoppable;
+          const explain = running && !inboxReady && canOperate && stoppable && !waiting;
           runNote.hidden = !explain;
-          if (explain) cgCopy(runNote, approvalWait
-            ? 'Waiting for approval. Send works again when this task finishes; to end it now, press Stop.'
-            : inbox && inbox.disabledByPolicy
-              ? 'Sending during a task is turned off for this workspace. Send works again when this task finishes; to end it now, press Stop.'
-              : 'Send works again when this task finishes. To end it now, press Stop.');
+          if (explain) cgCopy(runNote, currentStatus === 'pending'
+            ? 'Queued. You can write a draft while you wait.'
+            : 'You can send a follow-up when this task finishes.');
           else runNote.textContent = '';
         }
-        answerInput.disabled = !canOperate || submitting;
+        answerInput.readOnly = !canOperate;
         const controls = document.getElementById('composer-controls');
         if (controls) controls.disabled = !canOperate;
         answerForm.dataset.mode = asking ? 'answer' : 'reply';
       }
       document.addEventListener('lightwork:conversation-inbox-ready', syncComposer);
+      document.addEventListener('lightwork:task-authority', function (event) {
+        if (typeof event.detail?.canOperate !== 'boolean') return;
+        canOperate = event.detail.canOperate;
+        document.getElementById('chat-read-only').hidden = canOperate;
+        syncComposer();
+      });
       function resetField() {
         answerInput.value = '';
         answerInput.style.height = '';
-        if (replyFiles) replyFiles.value = '';
+        if (replyFiles) {
+          replyFiles.value = '';
+          replyFiles.dispatchEvent(new Event('change', {bubbles: true}));
+        }
         composerMessage('');
       }
       answerInput.addEventListener('input', function () {
         this.style.height = 'auto';
         this.style.height = Math.min(this.scrollHeight, 220) + 'px';
       });
-      answerInput.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-          e.preventDefault();
-          answerForm.requestSubmit();
-        }
-      });
-      if (replyAttach && replyFiles) {
-        replyAttach.addEventListener('click', function () { replyFiles.click(); });
-        replyFiles.addEventListener('change', function () {
-          const names = Array.prototype.map.call(replyFiles.files, function (f) { return f.name; });
-          composerMessage(names.length ? 'Attached: {files}' : '',false,{files:names.join(', ')});
-        });
+      window.mvChatBindEnter(answerInput, sendBtn);
+
+      const replyReceiptCheck = document.getElementById('reply-receipt-check');
+      const replyReceipts = window.mvChatReceipts(answerForm, {{ conversation_context|tojson }});
+      let checkingReply = false, checkedReply = false;
+      function keepUnconfirmedReply(message) {
+        replyReceiptCheck.hidden = false;
+        composerMessage(message, true);
       }
+      function showSavedReply(path, accepted) {
+        composerMessage(accepted ? 'The earlier message was sent. Your current draft is kept here.'
+          : 'The earlier request was saved as a draft. Open it to review or retry the same message.', false);
+        const link = document.createElement('a');
+        link.href = path;
+        cgCopy(link, 'Open the saved message');
+        composerHint.append(' ', link);
+        if (accepted) {
+          replyReceipts.clear();
+          replyReceiptCheck.hidden = true;
+          replyReceipts.rotate();
+        }
+      }
+      async function openSentReply(path, unchanged) {
+        if (unchanged() && answerForm.mvRecovery) await answerForm.mvRecovery.clear(unchanged);
+        if (!unchanged()) {
+          if (canOperate) showSavedReply(path, true);
+          return false;
+        }
+        replyReceipts.clear();
+        replyReceipts.rotate();
+        window.dispatchEvent(new CustomEvent('lightwork:composer-sent', {detail: {form: answerForm, recoveryCleared: true}}));
+        window.location.href = path;
+        return true;
+      }
+      async function checkReplyReceipt() {
+        if (!replyReceipts.pending() || checkingReply || submitting || !canOperate) return;
+        const draft = new FormData(answerForm);
+        const matches = replyReceipts.snapshot(draft);
+        const unchanged = function () { return canOperate && matches(); };
+        checkingReply = true;
+        replyReceiptCheck.disabled = true;
+        syncComposer();
+        try {
+          const receipt = await replyReceipts.reconcile();
+          checkedReply = true;
+          if (!canOperate) return;
+          if (!receipt) {
+            composerMessage('The send is still unconfirmed. Your message and files are kept. Check again or retry the same message.', true);
+            return;
+          }
+          const path = '/chat/goal/' + receipt.goal.id + '#current-request';
+          if (receipt.state === 'accepted' && unchanged() && await replyReceipts.match(draft) && unchanged()) {
+            await openSentReply(path, unchanged);
+          } else if (canOperate) {
+            showSavedReply(path, receipt.state === 'accepted');
+          }
+        } catch (_) {
+          composerMessage('Could not check the send. Your message and files are kept.', true);
+        } finally {
+          checkingReply = false;
+          replyReceiptCheck.disabled = false;
+          syncComposer();
+        }
+      }
+      replyReceiptCheck.addEventListener('click', checkReplyReceipt);
+      if (replyReceipts.pending()) keepUnconfirmedReply('Check the earlier send before starting another task.');
 
       function clarificationSignature() {
-        return JSON.stringify([answerInput.value.trim(), currentQuestionId, currentQuestionVersion,
-          Array.from(replyFiles ? replyFiles.files : []).map(function (file) { return [file.name,file.size,file.type,file.lastModified]; })]);
+        return JSON.stringify([answerInput.value.trim(), currentQuestionId, currentQuestionVersion]);
+      }
+      function sameClarification(attempt) {
+        return canOperate && clarificationSignature() === attempt.signature &&
+          window.mvChatSameAttachments(replyFiles, attempt.attachments);
       }
       async function acceptClarificationReceipt(receipt, attempt) {
-        const unchanged = clarificationSignature() === attempt.signature;
+        const stillCurrent = function () { return sameClarification(attempt); };
+        if (stillCurrent() && answerForm.mvRecovery) await answerForm.mvRecovery.clear(stillCurrent);
+        const unchanged = stillCurrent();
         if (unchanged) {
-          if (answerForm.mvRecovery) await answerForm.mvRecovery.clear();
           resetField();
           window.dispatchEvent(new CustomEvent('lightwork:composer-sent', {detail:{form:answerForm,recoveryCleared:true}}));
         }
@@ -1333,18 +1534,25 @@
       });
       answerForm.addEventListener('submit', async function(ev) {
         ev.preventDefault();
-        if (submitting || !canOperate) return;
+        if (submitting || checkingReply || !canOperate || stopPending || (stopRequested && !done) || waitingDecision || approvalWait) return;
+        // A restored receipt is checked before another outgoing request.
+        if (replyReceipts.pending() && (!checkedReply && !replyReceipts.pending().fields || currentQuestionId != null || !done)) {
+          await checkReplyReceipt();
+          return;
+        }
         const text = answerInput.value.trim();
         if (!text) return;
         if (currentQuestionId != null) {
           if (!questionsFresh || !currentQuestionVersion) { composerMessage('Refresh the question before answering. Your answer has been kept.', true); return; }
           const signature = clarificationSignature();
-          if (pendingClarification && pendingClarification.unconfirmed && signature !== pendingClarification.signature) {
+          const original = pendingClarification && sameClarification(pendingClarification);
+          if (pendingClarification && pendingClarification.unconfirmed && !original) {
             composerMessage('Check the earlier answer receipt before sending an edited answer. Your draft and files have been kept.', true); return;
           }
-          if (!pendingClarification || signature !== pendingClarification.signature) pendingClarification = {
+          if (!original) pendingClarification = {
             operation: crypto.randomUUID(), questionId: currentQuestionId, questionVersion: currentQuestionVersion,
-            signature: signature, answer: text, question: questionText.textContent, unconfirmed: false
+            signature: signature, attachments: window.mvChatAttachmentSnapshot(replyFiles),
+            answer: text, question: questionText.textContent, unconfirmed: false
           };
           const attempt = pendingClarification;
           const body = new FormData(answerForm);
@@ -1403,7 +1611,14 @@
         // earlier turns as context. The server answers with the new page.
         // Disabled controls are excluded from native form serialization.
         const formData = new FormData(answerForm);
+        const stillCurrent = replyReceipts.snapshot(formData);
+        const retryingReply = !!replyReceipts.pending();
+        if (retryingReply && (!await replyReceipts.match(formData) || !stillCurrent() || submitting || checkingReply || !canOperate)) {
+          composerMessage('Check the earlier send before sending a different message. Your draft is kept.', true);
+          return;
+        }
         let navigatingAfterReceipt = false;
+        const draftUnchanged = replyReceipts.watchEdits();
         const submittedControls = Array.from(answerForm.querySelectorAll('input,select,textarea,button'));
         const disabledBefore = submittedControls.map(function (control) { return control.disabled; });
         submittedControls.forEach(function (control) { control.disabled = true; });
@@ -1412,19 +1627,31 @@
         answerInput.disabled = true;
         composerMessage('Sending…');
         try {
+          await replyReceipts.start(formData);
+          if (!canOperate || stopPending || (stopRequested && !done) || waitingDecision || approvalWait) {
+            if (!retryingReply) replyReceipts.clear();
+            composerMessage('The task changed while preparing your send. Your draft is kept.', true);
+            return;
+          }
           const r = await fetch(answerForm.action, { method: 'POST', body: formData });
           if (r.redirected) {
             const destination = new URL(r.url, window.location.origin);
             if (destination.origin === window.location.origin && /^\/chat\/goal\/\d+$/.test(destination.pathname)) {
-              if (answerForm.mvRecovery) await answerForm.mvRecovery.clear();
-              window.dispatchEvent(new CustomEvent('lightwork:composer-sent', {detail: {form: answerForm, recoveryCleared: true}})); navigatingAfterReceipt = true; window.location.href = r.url; return;
+              destination.hash = 'current-request';
+              navigatingAfterReceipt = await openSentReply(destination.href, function () { return canOperate && draftUnchanged(); });
+              return;
             }
-            composerMessage('Your sign-in changed. The message was not confirmed; your draft has been kept.', true); return;
+            keepUnconfirmedReply('Your sign-in changed. Your draft was kept. Check whether the message was sent.');
+            return;
           }
           const j = await r.json().catch(function () { return {}; });
-          composerMessage(replyFailureText(r, j), true);
-        } catch (e) {
-          composerMessage('Could not send — check your connection and try again.', true);
+          if (r.ok || r.status >= 500 || retryingReply) keepUnconfirmedReply('The send could not be confirmed. Your message and files are kept.');
+          else {
+            replyReceipts.clear();
+            composerMessage(replyFailureText(r, j), true);
+          }
+        } catch (_) {
+          keepUnconfirmedReply('The send could not be confirmed. Your message and files are kept.');
         } finally {
           submitting = false;
           if (!navigatingAfterReceipt) {
@@ -1434,30 +1661,44 @@
         }
       });
 
+      function showStopPending(pending) {
+        stopPending = pending;
+        cgCopy(cancelBtn, pending ? 'Stopping…' : 'Stop task');
+        if (pending) {
+          questionPanel.style.display = 'none';
+          showApprovalWait(null);
+        }
+        document.dispatchEvent(new CustomEvent('lightwork:task-stop-pending', {detail: {pending: pending}}));
+        syncComposer();
+      }
+
       cancelBtn.addEventListener('click', async function() {
-        if (!canOperate) return;
+        if (!canOperate || stopPending || stopRequested) return;
         // One action: Stop acts at once. The halt card then lists the
         // finished and remaining steps and offers Resume or Try again.
+        showStopPending(true);
         cancelBtn.disabled = true;
         cgCopy(actionMsg,'Stopping. Lightwork stops after the step it is on.');
-        let accepted = false;
         try {
           const r = await fetch('/api/v1/goals/' + goalId + '/cancel', { method: 'POST' });
-          if (r.ok || r.status === 204) {
-            accepted = true; stopRequested = true;
+          if (r.ok && !r.redirected) {
+            stopRequested = true;
             cgCopy(actionMsg,'Stop requested. The current step may still be cleaning up. Already completed external changes are not undone. You can resume or try again below once it stops.');
             currentQuestionId = null; questionPanel.style.display = 'none';
+            // The request is accepted. Keep competing controls paused until the run settles.
             openPollingFallback(true); return;
           }
-          const j = await r.json().catch(function () { return {}; });
+          if (r.redirected || r.status >= 500) throw new Error('Stop outcome unknown');
           actionMsg.style.color = 'var(--danger)';
           cgCopy(actionMsg,cgErr(r, 'stop the task'));
+          showStopPending(false);
+          pollQuestions();
+          pollApprovalWait();
         } catch (e) {
+          stopOutcomeUnknown = true;
           actionMsg.style.color = 'var(--danger)';
           cgCopy(actionMsg,'The stop response was lost. Checking task state; the request may have been accepted.');
           openPollingFallback(true);
-        } finally {
-          if (!accepted) cancelBtn.disabled = false;
         }
       });
 
@@ -1476,6 +1717,8 @@
         clearTimeout(reconnectTimer); reconnectTimer = null;
         document.getElementById('stream-retry').hidden = true;
         const evs = Array.isArray(d.events) ? d.events : [];
+        const followLog = eventsEl.scrollHeight - eventsEl.scrollTop - eventsEl.clientHeight < 24;
+        const previousSteps = stepCount;
         for (const e of evs) {
           // Skip ids we've already rendered, so an SSE reconnect that
           // resends a batch can't double up the log.
@@ -1486,9 +1729,7 @@
           appendEvent(e);
         }
         if (evs.length > 0 && d.next_id != null) sinceId = d.next_id;
-        // #events is itself the scroll container (max-height + overflow-y:auto);
-        // its parent doesn't scroll, so scroll the element itself.
-        eventsEl.scrollTop = eventsEl.scrollHeight;
+        if (followLog && stepCount > previousSteps) eventsEl.scrollTop = eventsEl.scrollHeight;
         if (Object.prototype.hasOwnProperty.call(d, 'stop')) lastStop = d.stop && typeof d.stop === 'object' ? d.stop : null;
         if (d.status) {
           setStatus(d.status);
@@ -1501,7 +1742,7 @@
           // kernel's stop text, which the halt card explains instead (d.stop).
           // While the run is still open the result is the answer being
           // written, streamed by the server as the model produces it.
-          if (d.status !== 'blocked' && !d.stop) {
+          if (d.status !== 'blocked' && !d.stop && resultSection) {
             resultSection.style.display = 'block';
             if (STRUCTURED) {
               // Server-rendered grid is authoritative; prompt a reload if the
@@ -1518,15 +1759,27 @@
           // it): take the text already shown off the page.
           lastResult = '';
           if (resultEl && !STRUCTURED) resultEl.textContent = '';
-          resultSection.style.display = 'none';
+          if (resultSection) resultSection.style.display = 'none';
         }
         if (d.status === 'blocked') {
           pollQuestions();
         }
         if (d.terminal === true) {
           done = true;
+          if (d.status !== 'blocked') waitingDecision = false;
           cancelBtn.disabled = true;
           showApprovalWait(null);
+        }
+        if (stopPending && d.terminal === true && (stopRequested || stopOutcomeUnknown)) {
+          stopRequested = stopRequested || currentStatus === 'cancelled';
+          stopOutcomeUnknown = false;
+          showStopPending(false);
+        } else if (stopOutcomeUnknown && d.status && !RunStatus.settled(d.status)) {
+          stopOutcomeUnknown = false;
+          cgCopy(actionMsg, 'The latest update still shows the task running. Try Stop again if you still want to end it.');
+          showStopPending(false);
+          pollQuestions();
+          pollApprovalWait();
         }
         if (['failed', 'cancelled'].includes(currentStatus)) renderHalted();
         if (stopRequested && currentStatus === 'cancelled') cgCopy(actionMsg,'Stop recorded. Cleanup may still be finishing; already completed changes are not undone.');
@@ -1600,19 +1853,42 @@
         poll();
       }
       document.getElementById('stream-retry').addEventListener('click', function () { pollFailures = 0; openPollingFallback(true); });
-      window.addEventListener('pagehide', function () { polling = false; clearTimeout(pollTimer); clearTimeout(reconnectTimer); if (stream) stream.close(); });
+      window.addEventListener('pagehide', function () {
+        polling = false;
+        clearTimeout(pollTimer); clearTimeout(reconnectTimer);
+        pollTimer = null; reconnectTimer = null;
+        if (stream) stream.close();
+        stream = null;
+      });
+      window.addEventListener('pageshow', function (event) {
+        if (event.persisted && !done) {
+          pollFailures = 0;
+          openStream();
+          pollQuestions();
+          pollApprovalWait();
+        }
+      });
       if (['failed', 'cancelled'].includes(currentStatus)) renderHalted();
 
       syncComposer();
-      // A thread with earlier turns opens on its latest message, like a chat.
-      if ({{ (thread_turns or [])|length }} > 0) {
-        var scroller = document.getElementById('cs-scroll');
-        if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      function focusLinkedTurn() {
+        const match = /^#(current-request|turn-[1-9][0-9]{0,14})$/.exec(location.hash);
+        const anchor = match && document.getElementById(match[1]);
+        if (anchor) {
+          anchor.scrollIntoView({block: 'center'});
+          anchor.focus({preventScroll: true});
+        }
+      }
+      window.addEventListener('hashchange', focusLinkedTurn);
+      if (/^#(current-request|turn-)/.test(location.hash)) requestAnimationFrame(focusLinkedTurn);
+      if ({{ (thread_turns or [])|length }} > 0 && !location.hash) {
+        const turn = !haltCard.hidden ? haltCard : document.getElementById(currentStatus === 'done' ? 'answer-panel' : 'current-request');
+        if (turn) turn.scrollIntoView({block: 'start'});
       }
       openStream();
       // A goal already 'blocked' on load resolves to either a question or a
       // halt card right away, instead of waiting for the next poll tick.
-      if (currentStatus === 'blocked') pollQuestions();
+      if (currentStatus === 'blocked' || followQuestionLink) pollQuestions();
       if (!done) pollApprovalWait();
       // Poll questions on a longer cadence so the form picks up on
       // ask_user that happens between event ticks; the same tick notices a
@@ -1645,11 +1921,11 @@
           function selectSource() {
             source.hidden = false; source.classList.add('turn-copy-source--visible');
             source.focus(); source.select();
-            status.textContent = 'Copy was unavailable. The answer is selected; press Ctrl+C or Command+C.';
+            cgCopy(status, 'Copy was unavailable. The answer is selected; press Ctrl+C or Command+C.');
           }
           if (!navigator.clipboard || !navigator.clipboard.writeText) { selectSource(); return; }
           navigator.clipboard.writeText(source.value).then(function () {
-            status.textContent = 'Copied.';
+            cgCopy(status, 'Copied.');
           }).catch(selectSource);
         });
       });
@@ -1657,10 +1933,8 @@
   </script>
 
   <script nonce="{{ csp_script_nonce }}">
-    // "Show work" strip: mirror the latest trace line into the collapsed
-    // summary (so a glance shows the current step, not a firehose) and
-    // auto-collapse once the goal reaches a terminal state. Purely additive —
-    // it observes the existing #events / #status nodes the stream script owns.
+    // The work activity strip summarizes the latest step and run state while preserving
+    // the reader's choice to keep the full work log open.
     (function () {
       var activity = document.getElementById('work-activity');
       var events = document.getElementById('events');
@@ -1678,45 +1952,33 @@
 
       function stepTotal() { return Number(events.dataset && events.dataset.steps || 0) || events.children.length; }
       function steps(n) { return cgText(n===1?'{count} step':'{count} steps',{count:cgNumber(n)}); }
-      function refreshFromEvents() {
-        var lines = events.children;
-        if (lines.length) {
-          var kind = lines[lines.length - 1].dataset.kind;
-          var progress = { plan: 'Planning the next step…', finding: 'Preparing an answer…',
-            observation: 'Working through the steps…', error: 'An issue needs attention — open Show work for details.',
-            verify: 'Checking the result…', artifact: 'Preparing a result…' };
-          cgCopy(nowEl,progress[kind] || 'Working…');
-          cgCopy(metaEl,steps(stepTotal()));
-        }
-      }
       function settle() {
         var st = (status && ((status.dataset && status.dataset.status) || status.textContent) || '').trim().toLowerCase();
-        if (!RunStatus.settled(st, false)) {
-          // Back at work (a resumed run): the strip is live again.
-          if (nowEl.classList) nowEl.classList.add('is-live');
-          if (spin) spin.style.display = '';
-          return false;
+        var waiting = status?.dataset?.approvalWait === 'true' ? 'Waiting for approval…'
+          : status?.dataset?.stopKind === 'question_waiting' ? 'Waiting for your answer'
+          : status?.dataset?.stopKind === 'decision_waiting' ? 'Waiting for your decision' : '';
+        var working = !waiting && !RunStatus.settled(st, false) && st !== 'pending' && st !== 'draft';
+        if (spin) spin.hidden = !working;
+        nowEl.classList.toggle('is-live', working);
+        if (waiting) {
+          cgCopy(nowEl, waiting);
+        } else if (working) {
+          var last = events.lastElementChild;
+          var kind = last && last.dataset.kind;
+          var progress = {plan: 'Planning the next step…', finding: 'Preparing an answer…',
+            observation: 'Working through the steps…', error: 'An issue needs attention — open Show work for details.',
+            verify: 'Checking the result…', artifact: 'Preparing a result…'};
+          cgCopy(nowEl, progress[kind] || 'Working…');
+        } else if (st === 'pending') {
+          cgCopy(nowEl, 'Waiting to start');
+        } else {
+          cgCopy(nowEl, 'Work history');
         }
-        activity.open = false;
-        if (nowEl.classList) nowEl.classList.remove('is-live');
-        if (spin) spin.style.display = 'none';
-        cgCopy(nowEl,'Work log: {steps}',{steps:steps(stepTotal())});
-        // The same word as the badge and the chat list ("Done", "Stopped", ...).
-        cgCopy(metaEl, RunStatus.label(st, status && status.dataset && status.dataset.stopKind));
-        return true;
+        cgCopy(metaEl, stepTotal() ? steps(stepTotal()) : '');
       }
 
-      // Collapse the trace by default once the first steps stream in, so the
-      // answer stays the hero; the user can still expand it any time.
-      var autoCollapsed = false;
-      new MutationObserver(function () {
-        refreshFromEvents();
-        if (!autoCollapsed && events.children.length >= 3 && !settle()) {
-          activity.open = false; autoCollapsed = true;
-        }
-      }).observe(events, { childList: true });
-
-      if (status) new MutationObserver(settle).observe(status, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-status'] });
+      new MutationObserver(settle).observe(events, {childList: true, attributes: true, attributeFilter: ['data-steps']});
+      if (status) new MutationObserver(settle).observe(status, {attributes: true, attributeFilter: ['data-status', 'data-stop-kind', 'data-approval-wait']});
       // Handle a goal that loaded already-finished.
       settle();
     })();
@@ -1740,7 +2002,15 @@
       var msg = document.getElementById('attach-msg');
       if (!panel || !list) return;
       var denied = false, generation = 0, requests = new Set(), loading = false, refreshAgain = false;
-      var pending = [], uploading = false, progress = null, t = null, polls = 0;
+      var pending = [], uploading = false, progress = null, t = null, polls = 0, requested = false;
+      document.getElementById('show-task-attachments')?.addEventListener('click', function () {
+        if (denied) return;
+        requested = true;
+        panel.style.display = 'block';
+        panel.open = true;
+        panel.querySelector('summary').focus();
+        refresh();
+      });
       function clearPrivate() {
         denied = true; generation++; requests.forEach(function (controller) { controller.abort(); });
         clearInterval(t); list.replaceChildren(); count.textContent = ''; input.value = '';
@@ -1775,7 +2045,7 @@
       function render(items) {
         list.textContent = '';
         count.textContent = cgNumber(items.length);count.lang=window.LightworkI18n?window.LightworkI18n.locale:'en';
-        panel.style.display = 'block';
+        panel.style.display = items.length || requested ? 'block' : 'none';
         if (!items.length) {
           var empty = document.createElement('li');
           empty.className = 'muted';

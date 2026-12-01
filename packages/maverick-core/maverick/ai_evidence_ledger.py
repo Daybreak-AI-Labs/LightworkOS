@@ -1204,6 +1204,7 @@ class SegmentedReceiptLedger:
             isolation_level=None,
         )
         try:
+            connection.execute("PRAGMA busy_timeout=30000")
             connection.execute("PRAGMA journal_mode=DELETE")
             connection.execute("PRAGMA synchronous=FULL")
             connection.execute("PRAGMA foreign_keys=ON")

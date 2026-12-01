@@ -2,88 +2,79 @@
 {% block title %}Tasks · Lightwork{% endblock %}
 {% block content %}
 <style>
-  /* Goals — a clean toolbar (compose + search) over scannable run rows, in the
-     same glass family as the rest of the platform. The search JS rebuilds the
-     same .g-row markup, so server- and client-rendered rows match. */
-  .g-bar{ display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; margin-bottom: var(--space-4); }
-  .g-bar__search{ margin-inline-start: auto; min-width: 0; max-width: 100%; flex: 1 1 16rem; }
-  .g-list{ display: flex; flex-direction: column; gap: var(--space-2); }
-  .g-row{ display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3);
-    border: 1px solid var(--glass-border, var(--border)); border-radius: var(--radius-lg);
-    background: var(--glass-soft, var(--surface-1)); box-shadow: var(--glass-edge);
-    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
-    padding: var(--space-3) var(--space-4); }
-  .g-row__id{ font-variant-numeric: tabular-nums; color: var(--muted); font-size: var(--text-sm); flex: 0 0 auto; min-width: 0; }
-  .g-row__main{ flex: 1 1 12rem; min-width: 0; }
-  .g-row__title{ font-weight: var(--font-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .g-row__desc{ color: var(--muted); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* Quiet but readable: muted text at full strength (an opacity of 0.72 on
-     top of --muted measured 3.97:1 in the dark theme). */
-  .g-row__actions{ display: flex; flex-wrap: wrap; gap: var(--space-2); flex: 0 1 auto; min-width: 0; margin-inline-start: auto; }
-  .g-row__actions a{ font-size: var(--text-sm); color: var(--muted); }
-  .g-row__actions a:hover{ color: var(--brand-hi); }
-  @media(max-width:540px){
-    .g-row__main{flex-basis:100%;order:2}
-  }
+  .g-bar { display: flex; align-items: start; flex-wrap: wrap; gap: var(--space-2); margin-block-end: var(--space-3); }
+  .g-bar__search { flex: 1 1 13rem; min-width: 0; }
+  .g-tools { margin-block-end: var(--space-2); }
+  .g-tools > summary { padding-inline: var(--space-2); min-height: 44px; align-content: center; cursor: pointer; }
+  .g-tools__links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin-block: var(--space-2); }
+  .g-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start;
+    gap: var(--space-2) var(--space-3); border-block-end: 1px solid var(--border); padding: var(--space-3) 0; }
+  .g-row__title { margin: 0; font: inherit; font-weight: var(--font-semibold); overflow-wrap: anywhere; }
+  .g-row__title a { display: inline-flex; min-block-size: 44px; align-items: center; }
+  .g-row__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+  .g-row__id, .g-row__desc { color: var(--muted); font-size: var(--text-sm); }
+  .g-row__desc { margin-block: var(--space-1); overflow-wrap: anywhere; }
+  .g-row__actions { position: relative; font-size: var(--text-sm); }
+  .g-row__actions > summary { min-height: 44px; align-content: center; cursor: pointer; }
+  .g-row__menu { position: absolute; z-index: 2; inset-inline-end: 0; min-width: max-content;
+    padding: var(--space-1); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-md); }
+  .g-row__menu a { display: flex; align-items: center; min-height: 44px; padding-inline: var(--space-2); }
 </style>
 
-  {% from "_hero.html" import hero, state %}
+  {% from "_hero.html" import hero %}
   {% from "_empty_state.html" import empty_state %}
-  {% set running = goals | selectattr('status', 'equalto', 'running') | list | length %}
   {% set goals_actions %}
     <a class="btn btn--primary" href="/chat">New task</a>
-    <a class="btn" href="/goal-builder">Step-by-step form</a>
-    <a class="btn btn--ghost" href="/graph-editor">Visual task map</a>
   {% endset %}
-  {% call hero('Your AI workforce', 'Tasks',
-               subtitle='Your currently readable tasks',
-               lede='Find your work, read its result, and open a task to review or continue it.',
-               actions=goals_actions if can_create_goal else '') %}
-    {{ state('Current state',
-             goals | length ~ ' recent task' ~ ('' if goals | length == 1 else 's'),
-             badge=(running ~ ' running') if running else ('Ready' if goals else 'None yet'),
-             badge_class='ok' if goals else 'idle',
-             copy='Review recent tasks, including their plans, recorded results
-                   and any problems. Available actions depend on your workspace role.') }}
-  {% endcall %}
+  {{ hero('', 'Tasks', compact=true, actions=goals_actions if can_create_goal else '') }}
 
   <div class="g-bar">
-    {% if work_details_available %}<a class="btn btn--ghost" href="/work-details">Business fields and stages</a>{% endif %}
     <input id="run-search-q" type="search" placeholder="Search tasks…"
            aria-label="Search tasks by title, request or saved result" autocomplete="off" maxlength="256"
-           class="input g-bar__search" data-context="{{ task_search_context }}">
+           class="input g-bar__search" data-context="{{ task_search_context }}"
+           value="{{ request.query_params.get('q', '')[:256] if request is defined else '' }}">
   </div>
 
-  {% if task_views_available %}{% include "_task_saved_views.html" %}{% endif %}
-  {% include "_upcoming_tasks.html" %}
+  <details class="g-tools">
+    <summary>Task tools</summary>
+    <div class="g-tools__links">
+      {% if can_create_goal %}<a href="/goal-builder">Step-by-step form</a><a href="/graph-editor">Visual task map</a>{% endif %}
+      {% if work_details_available %}<a href="/work-details">Business fields and stages</a>{% endif %}
+      {% if background_available %}<a id="goals-background-link" href="{{ '/goals' if goals_background else '/goals?owner=me&include=background' }}">{{ 'Hide background work' if goals_background else 'My background work' }}</a>{% endif %}
+    </div>
+    {% if task_views_available %}{% include "_task_saved_views.html" %}{% endif %}
+    {% include "_upcoming_tasks.html" %}
+  </details>
 
   {% from "_tabs.html" import panel_tabs %}
   {# The filter in the address (?status=failed) is selected from the first
      paint; the page script then shows only its rows. #}
   {% set g_status = (request.query_params.get('status') or '') if request is defined else '' %}
   {% set g_filter = g_status if g_status in ('running', 'waiting', 'failed', 'done') else 'all' %}
-  {{ panel_tabs('Show tasks', [('all', 'All', ''), ('running', 'Running', 'running active pending'),
+  {{ panel_tabs('Show tasks', [('all', 'All', ''), ('running', 'In progress', 'running active in_progress pending'),
                                ('waiting', 'Waiting for you', 'blocked awaiting_approval'),
                                ('failed', 'Failed', 'failed'), ('done', 'Done', 'done')], g_filter,
                 id='g-filter', data='g-filter', controls='run-list') }}
   <div class="g-list" id="run-list" role="tabpanel" aria-labelledby="g-filter-tab-{{ g_filter }}">
     {% for g in goals %}
     <div class="g-row" id="{{ g.id }}" data-status="{{ g.status }}">
-      <span class="g-row__id">{{ (g.created_at | datetime) if g.created_at else '' }}</span>
-      <span class="badge {{ g.status }}">{{ g.status | humanize }}</span>
-      {% set risk = g | risk_label %}{% if risk %}<span class="badge warn" title="Its wording mentions: {{ risk.reasons }}">Looks {{ risk.tier }} risk<span class="sr-only"> (its wording mentions: {{ risk.reasons }})</span></span>{% endif %}
-      <span class="g-row__main">
-        <div class="g-row__title"><a href="/chat/goal/{{ g.id }}">{{ g.title }}</a></div>
-        {% if g.description %}<div class="g-row__desc" title="{{ g.description }}">{{ (g.description or '')[:160] }}</div>{% endif %}
-      </span>
-      {# Each link names its task for screen readers ("Result: <title>"); the
-         visible word comes first, so voice control still matches it. #}
-      <span class="g-row__actions">
-        <a href="/chat/goal/{{ g.id }}">Result<span class="sr-only">: {{ g.title }}</span></a>
-        <a href="/goals/{{ g.id }}/trajectory">Steps<span class="sr-only">: {{ g.title }}</span></a>
-        <a href="/goals/{{ g.id }}/plan">Plan<span class="sr-only">: {{ g.title }}</span></a>
-        {% if g.status in ('failed', 'blocked') %}<a href="/goals/{{ g.id }}/errors">Problems<span class="sr-only">: {{ g.title }}</span></a>{% endif %}
-      </span>
+      <div class="g-row__main">
+        <h2 class="g-row__title"><a href="/chat/goal/{{ g.id }}"><bdi>{{ g.title }}</bdi></a></h2>
+        <div class="g-row__meta">
+          <span class="badge {{ g.status }}">{{ run_status_label(g.status) or g.status | humanize }}</span>
+          {% set touched = g.updated_at or g.created_at %}{% if touched %}<span class="g-row__id">{{ touched | datetime }}</span>{% endif %}
+          {% set risk = g | risk_label %}{% if risk %}<span class="badge warn" title="Its wording mentions: {{ risk.reasons }}">Looks {{ risk.tier }} risk<span class="sr-only"> (its wording mentions: {{ risk.reasons }})</span></span>{% endif %}
+        </div>
+        {% if g.description %}<p class="g-row__desc" dir="auto"{% if g.description | length > 160 %} title="{{ g.description }}"{% endif %}>{{ g.description[:160] }}</p>{% endif %}
+      </div>
+      <details class="g-row__actions">
+        <summary>Details<span class="sr-only"> for {{ g.title }}</span></summary>
+        <div class="g-row__menu">
+          <a href="/goals/{{ g.id }}/trajectory">Steps<span class="sr-only">: {{ g.title }}</span></a>
+          <a href="/goals/{{ g.id }}/plan">Plan<span class="sr-only">: {{ g.title }}</span></a>
+          {% if g.status in ('failed', 'blocked') %}<a href="/goals/{{ g.id }}/errors">Problems<span class="sr-only">: {{ g.title }}</span></a>{% endif %}
+        </div>
+      </details>
     </div>
     {% endfor %}
     {% if not goals %}
@@ -109,6 +100,7 @@
   {% include "_my_work_assets.html" %}
   {% endif %}
 
+  <script src="/static/lightwork-run-status.js"></script>
   <script nonce="{{ csp_script_nonce }}">
   (function () {
     var input = document.getElementById('run-search-q');
@@ -136,21 +128,27 @@
       listEl.innerHTML = goals.map(rowHtml).join('');
     }
     function rowHtml(g) {
-        var d = (g.description || '').slice(0, 160);
-        var when = g.created_at && window.mvWhen ? mvWhen(g.created_at) : '';
-        var label = window.mvHuman ? mvHuman(g.status) : String(g.status).replace(/_/g, ' ');
+        var description = g.description || '';
+        var excerpt = description.slice(0, 160);
+        var descriptionTitle = description.length > 160 ? ' title="' + esc(description) + '"' : '';
+        var touched = g.updated_at || g.created_at;
+        var when = touched && window.mvWhen ? mvWhen(touched) : '';
+        var label = window.LightworkRunStatus && window.LightworkRunStatus.label(g.status);
+        label = label || (window.mvHuman ? mvHuman(g.status) : String(g.status).replace(/_/g, ' '));
         var gid = encodeURIComponent(g.id);
+        var title = esc(g.title);
+        var linkContext = '<span class="sr-only">: ' + title + '</span>';
         return '<div class="g-row" id="' + esc(g.id) + '" data-status="' + esc(g.status) + '">' +
-          '<span class="g-row__id">' + esc(when) + '</span>' +
+          '<div class="g-row__main"><h2 class="g-row__title"><a href="/chat/goal/' + gid + '"><bdi>' + title + '</bdi></a></h2>' +
+          '<div class="g-row__meta">' +
           '<span class="badge ' + esc(g.status) + '">' + esc(label) + '</span>' +
-          (g.risk_tier ? '<span class="badge warn" title="Its wording mentions: ' + esc(g.risk_reasons || '') + '">Looks ' + esc(g.risk_tier) + ' risk<span class="sr-only"> (its wording mentions: ' + esc(g.risk_reasons || '') + ')</span></span>' : '') +
-          '<span class="g-row__main"><div class="g-row__title"><a href="/chat/goal/' + gid + '">' + esc(g.title) + '</a></div>' +
-          (d ? '<div class="g-row__desc">' + esc(d) + '</div>' : '') + '</span>' +
-          '<span class="g-row__actions">' +
-          '<a href="/chat/goal/' + gid + '">Result<span class="sr-only">: ' + esc(g.title) + '</span></a>' +
-          '<a href="/goals/' + gid + '/trajectory">Steps<span class="sr-only">: ' + esc(g.title) + '</span></a>' +
-          '<a href="/goals/' + gid + '/plan">Plan<span class="sr-only">: ' + esc(g.title) + '</span></a>' +
-          (g.status === 'failed' || g.status === 'blocked' ? '<a href="/goals/' + gid + '/errors">Problems<span class="sr-only">: ' + esc(g.title) + '</span></a>' : '') + '</span></div>';
+          (when ? '<span class="g-row__id">' + esc(when) + '</span>' : '') +
+          (g.risk_tier ? '<span class="badge warn" title="Its wording mentions: ' + esc(g.risk_reasons || '') + '">Looks ' + esc(g.risk_tier) + ' risk<span class="sr-only"> (its wording mentions: ' + esc(g.risk_reasons || '') + ')</span></span>' : '') + '</div>' +
+          (excerpt ? '<p class="g-row__desc" dir="auto"' + descriptionTitle + '>' + esc(excerpt) + '</p>' : '') + '</div>' +
+          '<details class="g-row__actions"><summary>Details<span class="sr-only"> for ' + title + '</span></summary><div class="g-row__menu">' +
+          '<a href="/goals/' + gid + '/trajectory">Steps' + linkContext + '</a>' +
+          '<a href="/goals/' + gid + '/plan">Plan' + linkContext + '</a>' +
+          (g.status === 'failed' || g.status === 'blocked' ? '<a href="/goals/' + gid + '/errors">Problems' + linkContext + '</a>' : '') + '</div></details></div>';
     }
     function clearPrivate(message) {
       expired = true; ++generation; clearTimeout(timer); if (controller) controller.abort();
@@ -251,7 +249,7 @@
         writeAddress();
       });
     });
-    var savedStatuses = {'':'', running:'running active pending', waiting:'blocked awaiting_approval', failed:'failed', done:'done'};
+    var savedStatuses = {'':'', running:'running active in_progress pending', waiting:'blocked awaiting_approval', failed:'failed', done:'done'};
     window.LightworkTaskFilters = {current:function () {
       return {q:input.value.trim(), status:Object.keys(savedStatuses).find(function (key) { return savedStatuses[key] === active; }) || ''};
     }};
@@ -274,9 +272,8 @@
     input.addEventListener('input',selection);
     filterBtns.forEach(function (button) { button.addEventListener('click',selection); });
     var initial=new URLSearchParams(window.location.search), initialStatus=initial.get('status') || '';
-    if (Object.prototype.hasOwnProperty.call(savedStatuses,initialStatus)) {
-      filterBtns.forEach(function (button) { if (button.getAttribute('data-g-filter') === savedStatuses[initialStatus]) button.click(); });
-    }
+    if (Object.prototype.hasOwnProperty.call(savedStatuses,initialStatus)) active = savedStatuses[initialStatus];
+    applyFilter();
     if (initial.has('q')) { input.value=initial.get('q').slice(0,256); search(true, initial.get('search_after') || ''); }
     selection();
     retry.addEventListener('click', function () {

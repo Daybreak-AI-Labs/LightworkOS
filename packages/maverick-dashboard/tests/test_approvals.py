@@ -1,6 +1,7 @@
 """Approval queue page + approve/deny endpoints."""
 from __future__ import annotations
 
+import re
 import time
 
 import pytest
@@ -75,8 +76,8 @@ def test_pending_approval_shows_on_page(monkeypatch, tmp_path):
     assert "X-Lightwork-Approval-State" in text
     assert "saved but not in effect yet" in text
     assert "This older request is missing the details needed to approve it safely" in text
-    assert 'data-action="approve" disabled' in text
-    assert 'data-action="deny">Reject &#34;Rm rf&#34;</button>' in text
+    assert re.search(r'data-action="approve"[^>]* disabled', text)
+    assert 'data-action="deny" aria-label="Reject &#34;Rm rf&#34;">Reject</button>' in text
     assert 'data-action="revise">Send back for changes</button>' in text
     assert "window.prompt" not in text
     assert "'Failed: '" not in text and "String(e)" not in text
@@ -490,7 +491,7 @@ def test_approval_card_reads_plainly_with_fingerprints_tucked_away(monkeypatch, 
     assert "This is Lightwork's suggestion — the decision is yours." in text
     assert "Up to $0.25" in text
     assert "Technical details (for auditors)" in text
-    assert '>Approve &#34;Send email&#34;</button>' in text
+    assert 'aria-label="Approve &#34;Send email&#34;"' in text
     # Fingerprints only appear inside the collapsed auditor section.
     before_tech = text.split("Technical details (for auditors)")[0]
     assert card["target"]["sha256"] not in before_tech
@@ -542,3 +543,22 @@ def test_decision_routes_run_the_blocking_decision_in_a_worker_thread(monkeypatc
     response = client.post(f"/api/v1/approvals/{approval_id}/{verb}", json={})
     assert response.status_code == 204, response.text
     assert seen == ["worker thread"]
+
+
+def test_a_person_suggested_instruction_change_names_who_suggested_it(monkeypatch, tmp_path):
+    # Seen live: the owner's own suggestion was labelled "This is Lightwork's
+    # suggestion" and "Agent wants to change its own instructions".
+    from maverick.approval_cards import encode_approval_detail
+
+    _isolate(monkeypatch, tmp_path)
+    _world(tmp_path).create_approval(
+        "harness_refine.prompt.Keep-answers-short", risk="high",
+        detail=encode_approval_detail(_structured_card(action="harness_refine.prompt.Keep-answers-short",
+                                                       target_label="Instructions Lightwork gives its agents")),
+        provenance="harness_refine",
+    )
+    text = _client().get("/approvals").text
+    assert "suggested this change — the decision is yours." in text
+    assert "This is Lightwork's suggestion" not in text
+    assert "Change to the instructions agents follow" in text
+    assert "Agent wants to change its own instructions" not in text

@@ -408,11 +408,11 @@ def _patch_httpx_fail_closed(
     sync_key = f"{client_name}.Client.send"
     async_key = f"{client_name}.AsyncClient.send"
 
-    def _sync_send(self, request, *args, **kwargs):
+    def _sync_send(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
         _httpx_degraded_check(request, client_name=client_name)
         return sync_method(self, request, *args, **kwargs)
 
-    async def _async_send(self, request, *args, **kwargs):
+    async def _async_send(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
         _httpx_degraded_check(request, client_name=client_name)
         return await async_method(self, request, *args, **kwargs)
 
@@ -460,12 +460,12 @@ def _patch_httpx_family(mod: Any, *, client_name: str) -> None:
 
     async_key = f"{client_name}.AsyncClient._send_single_request"
     sync_key = f"{client_name}.Client._send_single_request"
-    def _sync_send_single_request(self, request, *args, **kwargs):
+    def _sync_send_single_request(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
         if _reaches_the_network(self, request):
             _check(str(request.url))
         return sync_method(self, request, *args, **kwargs)
 
-    async def _async_send_single_request(self, request, *args, **kwargs):
+    async def _async_send_single_request(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
         if _reaches_the_network(self, request):
             _check(str(request.url))
         return await async_method(self, request, *args, **kwargs)
@@ -503,7 +503,7 @@ def _patch_requests(mod: Any) -> None:
     original_send = mod.Session.send
     target = "requests.Session.send"
 
-    def _send(self, request, **kwargs):
+    def _send(self: Any, request: Any, **kwargs: Any) -> Any:
         _check(str(getattr(request, "url", "")))
         return original_send(self, request, **kwargs)
 
@@ -519,7 +519,7 @@ def _patch_urllib(mod: Any) -> None:
     original_open = mod.OpenerDirector.open
     target = "urllib.OpenerDirector.open"
 
-    def _open(self, fullurl, data=None, timeout=_SENTINEL):
+    def _open(self: Any, fullurl: Any, data: Any = None, timeout: Any = _SENTINEL) -> Any:
         # `fullurl` is a str or a Request; Request.full_url holds the target.
         # A str is parsed the way `open` itself will (it unwraps `URL:...`
         # and `<...>`), so the guard checks the host the request reaches.
@@ -583,7 +583,7 @@ class _PatchOnImport:
 
     __maverick_egress_guard_import_hook__ = True
 
-    def find_spec(self, fullname, path=None, target=None):
+    def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
         if fullname not in _TARGETS:
             return None
         spec = None
@@ -603,7 +603,7 @@ class _PatchOnImport:
             return None
         real_exec = spec.loader.exec_module
 
-        def exec_module(module, _real=real_exec, _name=fullname):
+        def exec_module(module: Any, _real: Any = real_exec, _name: str = fullname) -> None:
             if getattr(module, "__name__", None) != _name:
                 # A loader can be shared (zipimport keeps one per archive), so
                 # this wrapper stays on it: other modules load untouched.

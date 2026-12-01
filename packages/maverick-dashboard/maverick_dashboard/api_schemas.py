@@ -491,6 +491,7 @@ class DeliverableEditIn(BaseModel):
     text: str = Field(..., max_length=200_000)
     expected_updated_at: float = Field(..., gt=0, allow_inf_nan=False)
     operation_id: str = Field(..., min_length=16, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
+    final_attachment_id: int | None = Field(default=None, strict=True, ge=0, le=2**63 - 1)
 
 
 class OutcomeLinkIn(BaseModel):
@@ -780,7 +781,8 @@ class FleetAgentIn(BaseModel):
 
 class FleetCreateIn(BaseModel):
     name: str = Field(..., max_length=64)
-    agents: list[FleetAgentIn] = Field(default_factory=list)
+    # A roster is people-sized; 5,000 agents saved a 2 MB team file.
+    agents: list[FleetAgentIn] = Field(default_factory=list, max_length=100)
 
 
 class RedactIn(BaseModel):

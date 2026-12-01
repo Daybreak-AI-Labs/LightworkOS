@@ -201,6 +201,7 @@ class _InsightReplayLedger:
         try:
             if not existed:
                 harden_path_permissions(self.path, 0o600)
+            conn.execute("PRAGMA busy_timeout=10000")
             conn.execute("PRAGMA synchronous=FULL")
             conn.execute("PRAGMA trusted_schema=OFF")
             conn.execute("""

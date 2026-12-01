@@ -45,6 +45,22 @@ _TASK_COST = re.compile(
     r"(?:what is |what's )?the cost of (?:my |this |the )?(?:goal|task|run)(?: #?\d{1,18})?)"
     r"(?:,? and why)?(?: please)?\Z"
 )
+_TASK_FILES = re.compile(
+    r"(?:(?:what|which) files (?:did|has|does) (?:my |this |the )?(?:goal|task|run)(?: #?\d{1,18})? "
+    r"(?:make|made|create|created|save|saved|produce|produced|write|written)|"
+    r"(?:where (?:is|are)|how (?:do|can) i (?:get|download)) (?:the |my )?(?:file|files|download|downloads)"
+    r"(?: (?:from|for|of) (?:my |this |the )?(?:goal|task|run)(?: #?\d{1,18})?)?|"
+    r"(?:show|list) (?:me )?(?:the )?files (?:from|for|of) (?:my |this |the )?(?:goal|task|run)(?: #?\d{1,18})?)"
+    r"(?: please)?\Z"
+)
+_TASK_SCHEDULES = re.compile(
+    r"(?:(?:what|which) (?:schedule|schedules) (?:did|has|does) (?:my |this |the )?(?:goal|task|run)(?: #?\d{1,18})? "
+    r"(?:propose|proposed|suggest|suggested)|"
+    r"(?:show|list) (?:me )?(?:the )?(?:proposed )?schedules? (?:from|for|of) (?:my |this |the )?(?:goal|task|run)"
+    r"(?: #?\d{1,18})?|"
+    r"how (?:do|can) i (?:create|set up|start) (?:the |this |my )?(?:proposed )?schedule)"
+    r"(?: please)?\Z"
+)
 _EXPLICIT_TASK = re.compile(r"\b(?:goal|task|run)\s*#?(\d{1,18})\b")
 _PAGE_TASK = re.compile(r"^/(?:chat/goal|goals|tasks)/(\d{1,18})(?:/|$)")
 _DECISIONS = frozenset({"approval", "signoff", "assessment", "project_review", "vendor_reconciliation"})
@@ -69,6 +85,10 @@ def intent(message: str) -> str | None:
         return "evidence_readiness"
     if _TASK_COST.fullmatch(normalized):
         return "task_cost"
+    if _TASK_FILES.fullmatch(normalized):
+        return "task_files"
+    if _TASK_SCHEDULES.fullmatch(normalized):
+        return "task_schedules"
     return None
 
 
@@ -289,6 +309,82 @@ def _task_cost(request, message: str, page: str, selected_goal_id: int | None):
     return _answer(reply, href, "Open the task", "Task cost")
 
 
+def _task_files(request, message: str, page: str, selected_goal_id: int | None):
+    """The files one task saved, with the same access and release rule as its page."""
+    from .app import _world
+    from .task_files_view import context
+
+    auth.require_permission(request, "view")
+    identifier = _task_id(message, page, selected_goal_id)
+    if identifier is None:
+        return _answer("Open the task you mean, then ask which files it made. Its files are listed under its answer.",
+                       "/goals", "Open Tasks", "Tasks")
+    world = _world()
+    goal = world.get_goal(identifier)
+    try:
+        if goal is None:
+            raise HTTPException(404, "no such goal")
+        auth.assert_goal_access(request, goal)
+    except HTTPException:
+        return _answer("I can't access that task in this account and workspace.", "/goals", "Open Tasks", "Tasks")
+    title, href = _bounded(goal.title), f"/chat/goal/{identifier}#task-files"
+    projection = context(world, goal, request_url=str(request.url))
+    files = projection["task_files"]
+    unavailable = projection["task_files_selection_note"]
+    if not files:
+        if unavailable:
+            return _answer(unavailable, f"/chat/goal/{identifier}#task-file-selection-note",
+                           "Open the task", "Task files")
+        return _answer(f"Checked task ‘{title}’ {_checked_at()}. It has not saved any files to download. "
+                       "Its answer is on the task page.", f"/chat/goal/{identifier}", "Open the task", "Task files")
+    names = "; ".join(_bounded(file["name"]) for file in files[:8])
+    more = f" and {len(files) - 8} more" if len(files) > 8 else ""
+    reply = (f"Checked task ‘{title}’ {_checked_at()}. It saved {len(files)} "
+             f"{'file' if len(files) == 1 else 'files'}: {names}{more}. ")
+    primary = projection["task_files_primary_href"]
+    if primary and projection["task_files_released"]:
+        final = next(file for file in files if file["href"] == primary)
+        reply += f"The final file is ‘{_bounded(final['name'])}’. "
+    elif unavailable:
+        reply += unavailable + " "
+    pronoun = "it" if len(files) == 1 else "them"
+    reply += (f"Download {pronoun} in Files from this task." if projection["task_files_released"]
+              else projection["task_files_note"])
+    return _answer(reply, href, "Open the task's files", "Task files")
+
+
+def _task_schedules(request, message: str, page: str, selected_goal_id: int | None):
+    """The schedules one task proposed, with the same access rule as its page."""
+    from maverick.schedule_proposals import describe, for_goal
+
+    from .app import _world
+
+    auth.require_permission(request, "view")
+    identifier = _task_id(message, page, selected_goal_id)
+    if identifier is None:
+        return _answer("Open the task you mean, then ask which schedule it proposed. Proposed schedules are "
+                       "listed under its answer.", "/goals", "Open Tasks", "Tasks")
+    world = _world()
+    goal = world.get_goal(identifier)
+    try:
+        if goal is None:
+            raise HTTPException(404, "no such goal")
+        auth.assert_goal_access(request, goal)
+    except HTTPException:
+        return _answer("I can't access that task in this account and workspace.", "/goals", "Open Tasks", "Tasks")
+    title = _bounded(goal.title)
+    proposals = for_goal(world, identifier)
+    if not proposals:
+        return _answer(f"Checked task ‘{title}’ {_checked_at()}. It has not proposed a schedule. Your schedules "
+                       "are on the Automations page.", "/automations", "Open Automations", "Proposed schedules")
+    listed = "; ".join(f"‘{_bounded(p['title'])}’, {describe(p['cron'], p['zone'])}" for p in proposals[:5])
+    reply = (f"Checked task ‘{title}’ {_checked_at()}. It proposed: {listed}. Nothing runs until you create it: "
+             "under the answer, choose Review and create this schedule, check the filled-in form on Automations, "
+             "then create it.")
+    return _answer(reply, f"/chat/goal/{identifier}#schedule-proposals", "Open the proposed schedule",
+                   "Proposed schedules")
+
+
 def _evidence_readiness(request):
     """Whether this workspace's AI evidence setup lets task answers through."""
     from maverick import ai_evidence_gateway as gateway
@@ -351,6 +447,10 @@ def answer(request, message: str, page: str, selected_goal_id: int | None) -> di
             value = _evidence_readiness(request)
         elif selected == "task_cost":
             value = _task_cost(request, message, page, selected_goal_id)
+        elif selected == "task_files":
+            value = _task_files(request, message, page, selected_goal_id)
+        elif selected == "task_schedules":
+            value = _task_schedules(request, message, page, selected_goal_id)
         else:
             value = _task_failure(request, message, page, selected_goal_id)
     except HTTPException:

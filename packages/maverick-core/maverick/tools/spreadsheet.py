@@ -36,9 +36,14 @@ _SPREADSHEET_SCHEMA = {
     "properties": {
         "op": {"type": "string", "enum": ["info", "read", "write", "set_cell", "recalculate"]},
         "path": {"type": "string", "description": "path to a .csv, .xlsx or .xlsm file"},
-        "rows": {"type": "array", "description": "rows (list of lists) for write",
+        "rows": {"type": "array", "description": ("rows (list of lists) for write; in an .xlsx a cell "
+                                                  "may be a calculation such as =B2-C2 or =SUM(B2:B13)"),
                  "items": {"type": "array"}},
         "sheet": {"type": "string", "description": "sheet name (xlsx; default: first/active)"},
+        "sheets": {"type": "object", "description": (
+            "xlsx write only, instead of rows and sheet: several sheets in one workbook, "
+            "sheet name -> rows (list of lists), in this order, e.g. "
+            "{\"North\": [[...]], \"South\": [[...]], \"Summary\": [[...]]}")},
         "cell": {"type": "string", "description": "A1-style cell for set_cell, e.g. 'B2'"},
         "value": {"description": "value for set_cell"},
         "limit": {"type": "integer", "default": 50, "minimum": 1, "maximum": 10000},
@@ -84,9 +89,15 @@ def _safe_path(sandbox, user_path: str) -> Path:
     try:
         candidate.relative_to(workdir)
     except ValueError as e:
+        hint = ("" if not Path(user_path).is_absolute() else
+                ". If it is a file attached to this task, read it with read_attachment and "
+                "its id; for a CSV, pass `sql` to compute totals and per-row values exactly")
         raise ValueError(
-            f"path {user_path!r} escapes the workspace"
+            f"path {user_path!r} escapes the workspace{hint}"
         ) from e
+    if getattr(sandbox, "shared_workdir", None) is not None:
+        from ..task_workspace import bring_in
+        bring_in(sandbox, candidate)
     return candidate
 
 
@@ -115,6 +126,51 @@ def _neutralize_formula(value: Any) -> Any:
             # still let Excel/Sheets treat TAB/CR/LF as a control prefix.
             return "'" + value
     return value
+
+
+# Workbook formulas an agent may write: arithmetic over cells of this sheet
+# with these functions. No text, sheet or file references, links or DDE, so
+# nothing reaches outside the cell values. A cash flow forecast written as
+# '=B2-C2-D2 text never calculated in Excel.
+_PLAIN_FUNCTIONS = frozenset({
+    "ABS", "AND", "AVERAGE", "CEILING", "COUNT", "COUNTA", "FLOOR", "FV", "IF", "IFERROR", "INT",
+    "IPMT", "IRR", "MAX", "MEDIAN", "MIN", "MOD", "NOT", "NPER", "NPV", "OR", "PMT", "POWER", "PPMT",
+    "PRODUCT", "PV", "RATE", "ROUND", "ROUNDDOWN", "ROUNDUP", "SQRT", "SUM", "SUMPRODUCT",
+})
+_PLAIN_FORMULA_CHARS = re.compile(r"[A-Za-z0-9$.,:()+\-*/^%<>= ]+")
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
+_CELL = re.compile(r"[A-Za-z]{1,3}[0-9]{1,7}")
+
+
+def _plain_formula(value: Any) -> bool:
+    """Whether ``value`` is a workbook formula of the plain kind above."""
+    if not isinstance(value, str) or not value.startswith("=") or len(value) > 2000:
+        return False
+    body = value[1:].replace("$", "")
+    if not body.strip() or not _PLAIN_FORMULA_CHARS.fullmatch(body):
+        return False
+    for word in _NAME.finditer(body):
+        if body[word.end():].lstrip().startswith("("):
+            if word.group(0).upper() not in _PLAIN_FUNCTIONS:
+                return False
+        elif not _CELL.fullmatch(word.group(0)) and not re.fullmatch(r"[Ee][0-9]+", word.group(0)):
+            return False
+    return True
+
+
+def _xlsx_value(value: Any) -> Any:
+    """A workbook cell: a plain formula stays a formula, anything else that
+    could run as one is neutralized as in a CSV."""
+    return value if _plain_formula(value) else _neutralize_formula(value)
+
+
+def _recalculate_on_open(workbook) -> None:
+    """The file holds no computed values for new formulas; have the app work
+    them out when it opens the file."""
+    try:
+        workbook.calculation.fullCalcOnLoad = True
+    except AttributeError:  # pragma: no cover -- an openpyxl without calc properties
+        pass
 
 
 # ---- CSV --------------------------------------------------------------------
@@ -312,19 +368,66 @@ def _xlsx_read_content(content: bytes, sheet: str | None, limit: int) -> list[li
         cached = _openpyxl().load_workbook(io.BytesIO(content), read_only=True, data_only=True, keep_links=False)
         cleanup.callback(cached.close)
         values = cached[ws.title]
+        computed = _Computed(ws, values)
         rows = []
         for row, cached_row in zip(ws.iter_rows(max_row=height, max_col=width),
                                    values.iter_rows(max_row=height, max_col=width), strict=True):
             output = []
             for cell, value in zip(row, cached_row, strict=True):
                 if cell.data_type == "f":
-                    output.append({"formula": str(cell.value), "cached_value": value.value,
-                                   "value_status": "uncalculated" if value.value is None else "cached",
-                                   "cell": cell.coordinate})
+                    entry = {"formula": str(cell.value), "cached_value": value.value,
+                             "value_status": "cached", "cell": cell.coordinate}
+                    if value.value is None:
+                        # No result is stored; a plain formula is worked out
+                        # here and kept apart from the cache it is not.
+                        found = computed.value(str(cell.value))
+                        entry["value_status"] = "uncalculated" if found is None else "computed"
+                        if found is not None:
+                            entry["computed_value"] = found
+                    output.append(entry)
                 else:
                     output.append(cell.value)
             rows.append(output)
         return rows
+
+
+class _Computed:
+    """Values for formula cells a workbook holds no result for (Lightwork's
+    own workbooks: Excel calculates them on open). Plain formulas are worked
+    out from the sheet's cells; see maverick.sheet_formulas."""
+
+    _MAX_CELLS = 100_000
+
+    def __init__(self, formulas, cached):
+        from ..sheet_formulas import Memo
+
+        self._sheets = (formulas, cached)
+        self._grid: dict[str, Any] | None = None
+        # No cap on the work: this runs in the isolated reader, whose time
+        # limit bounds it.
+        self._memo = Memo()
+
+    def _cells(self) -> dict[str, Any]:
+        if self._grid is None:
+            from openpyxl.utils import get_column_letter
+
+            formulas, cached = self._sheets
+            grid: dict[str, Any] = {}
+            for r, (row, cached_row) in enumerate(zip(formulas.iter_rows(), cached.iter_rows(), strict=False), 1):
+                for c, (cell, value) in enumerate(zip(row, cached_row, strict=False), 1):
+                    if len(grid) >= self._MAX_CELLS:
+                        break
+                    held = value.value if value.value is not None else cell.value
+                    if held is not None:
+                        grid[f"{get_column_letter(c)}{r}"] = held
+            self._grid = grid
+        return self._grid
+
+    def value(self, formula: str) -> int | float | None:
+        from ..sheet_formulas import evaluate, plain_number
+
+        result = evaluate(formula, self._cells().get, self._memo)
+        return None if result is None else plain_number(result)
 
 
 def _isolated_xlsx_read(content: bytes, *, sheet: str | None, limit: int) -> str:
@@ -360,7 +463,8 @@ def _isolated_xlsx_set_cell(
             ws = wb[sheet] if sheet and sheet in wb.sheetnames else (
                 wb.create_sheet(sheet) if sheet else wb.active
             )
-            ws[cell] = _neutralize_formula(value)
+            ws[cell] = _xlsx_value(value)
+            _recalculate_on_open(wb)
             wb.save(output)
         finally:
             wb.close()
@@ -371,11 +475,15 @@ def _isolated_xlsx_set_cell(
 
 
 def _xlsx_isolated(path: Path, name: str, **kwargs) -> str:
+    return _xlsx_isolated_bytes(_xlsx_bytes(path), name, **kwargs)
+
+
+def _xlsx_isolated_bytes(data: bytes, name: str, **kwargs) -> str:
     from ..parser_isolation import parse_isolated
     if not _XLSX_PARSER_SLOTS.acquire(timeout=0.25):
         raise RuntimeError("spreadsheet parsing is busy; retry later")
     try:
-        result = parse_isolated(name, _xlsx_bytes(path), timeout=30.0, **kwargs)
+        result = parse_isolated(name, data, timeout=30.0, **kwargs)
     finally:
         _XLSX_PARSER_SLOTS.release()
     if not isinstance(result, str):
@@ -392,7 +500,44 @@ def _xlsx_write(path: Path, rows: list[list], sheet: str | None) -> None:
         if sheet:
             ws.title = sheet
         for row in rows:
-            ws.append([_neutralize_formula(c) for c in row])
+            ws.append([_xlsx_value(c) for c in row])
+        _recalculate_on_open(wb)
+        with _atomic_destination(path) as temporary:
+            wb.save(temporary)
+    finally:
+        wb.close()
+
+
+_BAD_SHEET_NAME = re.compile(r"[\[\]:*?/\\]")
+
+
+def _sheets_arg(value: Any) -> dict[str, list[list]]:
+    """The ``sheets`` argument checked: 1 to 50 sheets, each a valid Excel
+    sheet name (at most 31 characters, none of []:*?/\\) with rows."""
+    if not isinstance(value, dict) or not 1 <= len(value) <= 50:
+        raise RuntimeError("sheets must map 1 to 50 sheet names to rows")
+    checked: dict[str, list[list]] = {}
+    for name, rows in value.items():
+        if not isinstance(name, str) or not name.strip() or len(name) > 31 or _BAD_SHEET_NAME.search(name):
+            raise RuntimeError(f"sheet name {name!r} is not allowed in Excel "
+                               "(1-31 characters, none of [ ] : * ? / \\)")
+        if not isinstance(rows, list) or any(not isinstance(row, list) for row in rows):
+            raise RuntimeError(f"sheet {name!r} needs rows (list of lists)")
+        checked[name] = [list(row) for row in rows]
+    return checked
+
+
+def _xlsx_write_sheets(path: Path, sheets: dict[str, list[list]]) -> None:
+    op = _openpyxl()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb = op.Workbook()
+    try:
+        for index, (name, rows) in enumerate(sheets.items()):
+            ws = wb.active if index == 0 else wb.create_sheet()
+            ws.title = name
+            for row in rows:
+                ws.append([_xlsx_value(c) for c in row])
+        _recalculate_on_open(wb)
         with _atomic_destination(path) as temporary:
             wb.save(temporary)
     finally:
@@ -413,7 +558,8 @@ def _xlsx_set_cell(path: Path, cell: str, value: Any, sheet: str | None) -> None
             ws = wb.active
             if sheet:
                 ws.title = sheet
-        ws[cell] = _neutralize_formula(value)
+        ws[cell] = _xlsx_value(value)
+        _recalculate_on_open(wb)
         with _atomic_destination(path) as temporary:
             wb.save(temporary)
     finally:
@@ -432,9 +578,9 @@ def _special_operation(path, op, sandbox):
     if op == "recalculate":
         if not _is_xlsx(path) or not path.is_file():
             return "ERROR: recalculate requires an existing .xlsx or .xlsm workbook"
-        from ..file_lock import cross_process_lock
+        from ..file_lock import workspace_file_lock
         from .document_processing import recalculate
-        with cross_process_lock(path, strict=True):
+        with workspace_file_lock(path, strict=True):
             return recalculate(path, sandbox)
     return None
 
@@ -468,6 +614,100 @@ def _charge_quota(rows: list[list], goal_id) -> None:
         raise RuntimeError(msg)
 
 
+def _write_sheets(path: Path, value: Any, goal_id) -> str:
+    """``write`` with ``sheets``: several named sheets in one new workbook.
+    Asked for one sheet per region and a Summary, an agent could write only
+    one sheet: every write replaced the workbook."""
+    if not _is_xlsx(path):
+        return "ERROR: sheets is for an .xlsx file; a CSV file holds one table"
+    sheets = _sheets_arg(value)
+    for rows in sheets.values():
+        _charge_quota(rows, goal_id)
+    from ..file_lock import workspace_file_lock
+    with workspace_file_lock(path, strict=True):
+        _xlsx_write_sheets(path, sheets)
+    notes = "".join(_totals_note(rows, path).replace("The totals", f"On sheet {name!r} the totals", 1)
+                    for name, rows in sheets.items())
+    return f"wrote {len(sheets)} sheet(s) ({', '.join(sheets)}) to {path}" + notes + _readback(sheets)
+
+
+_READBACK_ROWS = 25
+_READBACK_CHARS = 4000
+# The read-back's formulas run in the agent's own process, not the isolated
+# reader: past this much work (cells read plus formula tokens) the rest are
+# shown as written.
+_READBACK_STEPS = 200_000
+
+
+def _readback(sheets: dict, formulas: bool = True) -> str:
+    """What a write left in the file, its plain formulas worked out, so the
+    agent and its verifier can check it. Live: an aging report's summary sheet
+    put every balance in 90+ while its detail sheet had them right, and a
+    depreciation schedule wrote off a van for $46,800 of its $36,000; each
+    write said only "wrote 2 sheet(s)"."""
+    import csv
+
+    from ..sheet_formulas import Memo, evaluate, plain_number
+
+    def get_column_letter(number: int) -> str:
+        letters = ""
+        while number:
+            number, rest = divmod(number - 1, 26)
+            letters = chr(65 + rest) + letters
+        return letters
+
+    # Each cell as the writer stores it: in a workbook "-300" is the text
+    # '-300 and a lookup is text too, which the read-back once showed as a
+    # number and a live formula while Excel's total of the file was 0.
+    stored = _xlsx_value if formulas else _neutralize_formula
+    # Each sheet has its own budget of work, under a total of five sheets':
+    # shared, a workbook of large region sheets left the last one's totals
+    # as formula text.
+    parts, room, steps = [], _READBACK_CHARS, _READBACK_STEPS * 5
+    for name, rows in sheets.items():
+        grid = {f"{get_column_letter(c)}{r}": stored(value)
+                for r, row in enumerate(rows[:10_000], 1) for c, value in enumerate(row[:200], 1)
+                if value is not None and value != ""}
+        memo = Memo(min(steps, _READBACK_STEPS))
+        budget = memo.steps
+
+        def shown(value, grid=grid, memo=memo):
+            value = stored(value)
+            if formulas and isinstance(value, str) and value.startswith("="):
+                result = evaluate(value, grid.get, memo)
+                return value if result is None else plain_number(result)
+            return value
+
+        out = io.StringIO()
+        csv.writer(out, lineterminator="\n").writerows(
+            [["" if v is None else shown(v) for v in row] for row in rows[:_READBACK_ROWS]])
+        steps -= budget - max(memo.steps, 0)
+        block = (f"Sheet {name!r}:\n" if len(sheets) > 1 else "") + out.getvalue()
+        if len(rows) > _READBACK_ROWS:
+            block += f"... {len(rows) - _READBACK_ROWS} more rows\n"
+        if len(block) > room:
+            block = block[:max(room, 0)] + "...\n"
+        parts.append(block)
+        room -= len(block)
+        if room <= 0:
+            break
+    heading = "What the file now holds (formulas worked out):" if formulas else "What the file now holds:"
+    return f"\n{heading}\n" + "".join(parts).rstrip("\n")
+
+
+def _totals_note(rows: list[list], path: Path) -> str:
+    """A note when a total row in the written sheet does not add up (a typed
+    payroll total was a dollar off)."""
+    from ..figure_totals import rows_issues
+
+    issues = rows_issues(rows)
+    if not issues:
+        return ""
+    fix = ("write the correct figure, or a formula such as =SUM(B2:B9) so Excel adds the rows"
+           if _is_xlsx(path) else "write the correct figure")
+    return "\nThe totals do not add up: " + " ".join(issues) + f" Fix the file before you deliver it: {fix}."
+
+
 def _set_cell_operation(path, args, sheet, goal_id="default"):
     if not _is_xlsx(path):
         return "ERROR: set_cell is xlsx-only; use write for csv"
@@ -477,8 +717,8 @@ def _set_cell_operation(path, args, sheet, goal_id="default"):
     if not _is_single_cell(cell):
         return f"ERROR: set_cell needs a single A1 cell such as 'B2', not {cell[:40]!r}"
     _charge_quota([[cell, args.get("value")]], goal_id)
-    from ..file_lock import cross_process_lock
-    with cross_process_lock(path, strict=True):
+    from ..file_lock import workspace_file_lock
+    with workspace_file_lock(path, strict=True):
         if path.exists():
             import base64
             encoded = _xlsx_isolated(
@@ -551,19 +791,21 @@ def _run(args: dict[str, Any], sandbox=None, goal_id="default") -> str:
             rows = _csv_read(path, limit)
             import json
             return json.dumps(rows, default=str)
+        if op == "write" and args.get("sheets") is not None:
+            return _write_sheets(path, args["sheets"], goal_id)
         if op == "write":
             rows = args.get("rows")
             if not isinstance(rows, list) or any(not isinstance(row, list) for row in rows):
                 return "ERROR: write requires rows (list of lists)"
             norm = [list(r) for r in rows]
             _charge_quota(norm, goal_id)
-            from ..file_lock import cross_process_lock
-            with cross_process_lock(path, strict=True):
+            from ..file_lock import workspace_file_lock
+            with workspace_file_lock(path, strict=True):
                 if _is_xlsx(path):
                     _xlsx_write(path, norm, sheet)
                 else:
                     _csv_write(path, norm)
-            return f"wrote {len(rows)} row(s) to {path}"
+            return f"wrote {len(rows)} row(s) to {path}" + _totals_note(norm, path) + _readback({sheet: norm}, _is_xlsx(path))
         if op == "set_cell":
             return _set_cell_operation(path, args, sheet, goal_id)
     except RuntimeError as e:
@@ -579,10 +821,13 @@ def spreadsheet(sandbox=None, goal_id: str | int | None = "default") -> Tool:
         name="spreadsheet",
         description=(
             "Read / write / edit CSV + XLSX spreadsheets. ops: info (sheets + "
-            "dims), read (rows as JSON), write (rows -> file), set_cell (xlsx "
+            "dims), read (rows as JSON), write (rows -> file, or sheets -> one .xlsx "
+            "with several named sheets; to change a workbook, read it, change the rows, "
+            "formulas included, and write them back), set_cell (xlsx "
             "A1-cell), recalculate (offline LibreOffice engine when enabled). "
             "Formula cells include formula, cached_value and value_status; a cache is "
-            "not proof of fresh calculation. Enabled .xlsm cell edits preserve VBA without executing it."
+            "not proof of fresh calculation, and value_status 'computed' means Lightwork worked "
+            "out a plain formula (sums, arithmetic, rounding) from the sheet's cells. Enabled .xlsm cell edits preserve VBA without executing it."
         ),
         input_schema=_SPREADSHEET_SCHEMA,
         fn=lambda args: _run(args, sandbox, quota_goal_id),
@@ -593,20 +838,109 @@ def spreadsheet_read(sandbox=None) -> Tool:
     """Read an existing workbook without permitting any file/engine mutation."""
     properties = {key: value for key, value in _SPREADSHEET_SCHEMA["properties"].items()
                   if key in {"op", "path", "sheet", "limit"}}
-    properties["op"] = {"type": "string", "enum": ["info", "read"]}
+    properties["op"] = {"type": "string", "enum": ["info", "read", "query"]}
+    properties["paths"] = {"type": "array", "items": {"type": "string"}, "maxItems": _MAX_QUERY_FILES,
+                           "description": "For query: workspace CSV or Excel (.xlsx, first sheet) files; each is a table named after its file."}
+    properties["sql"] = {"type": "string", "description": "For query: one read-only SELECT."}
 
     def run(args):
+        if args.get("op") == "query":
+            return _query(args, sandbox)
         if args.get("op") not in ("info", "read"):
-            return "ERROR: spreadsheet_read supports only info/read; draft changes in your response"
+            return "ERROR: spreadsheet_read supports only info/read/query; draft changes in your response"
         return _run(args, sandbox)
 
     return Tool(
         name="spreadsheet_read",
-        description=("Read existing workspace CSV/XLSX/XLSM metadata or rows. "
-                     "Only info/read; cannot write, edit or recalculate. Formula cells "
-                     "include cached values and freshness status. Draft proposed analysis "
-                     "and changes in the response for a human to apply."),
+        description=("Read existing workspace CSV/XLSX/XLSM metadata or rows, or compare CSV "
+                     "or Excel files exactly with op=query: one read-only SELECT over `paths`, "
+                     "each file a table named after it (invoices.csv -> invoices; an Excel "
+                     "file's first sheet). Use query for "
+                     "totals, duplicates and cross-file checks instead of comparing by eye; "
+                     "hours(start, end) and overlap(start, end, from, to) work out clock times. "
+                     "A query reads dates written 10/29/2026 or 29/10/2026 as 2026-10-29 "
+                     "(YYYY-MM-DD) once its values, or another date column of the same file "
+                     "the query reads, show which part is the day, "
+                     "though op=read shows them as written; compare, filter and group on that "
+                     "form, and its notes say which columns it read that way. "
+                     "Cannot write, edit or recalculate. Formula cells include cached values "
+                     "and freshness status. Draft proposed changes in the response for a "
+                     "human to apply."),
         input_schema={"type": "object", "properties": properties,
-                      "required": ["op", "path"], "additionalProperties": False},
+                      "required": ["op"], "additionalProperties": False},
         fn=run,
     )
+
+
+_MAX_QUERY_FILES = 10
+_MAX_QUERY_BYTES = 2_000_000
+_XLSX_QUERY_ROWS = 20_000
+
+
+def _query(args: dict[str, Any], sandbox) -> str:
+    """op=query: one read-only SELECT over workspace CSV or Excel files (tools.csv_query)."""
+    import re
+
+    from .csv_query import query_tables
+
+    paths, sql = args.get("paths"), str(args.get("sql") or "").strip()
+    if not isinstance(paths, list) or not paths or len(paths) > _MAX_QUERY_FILES:
+        return f"ERROR: query needs paths: 1 to {_MAX_QUERY_FILES} workspace CSV files"
+    if not sql:
+        return "ERROR: query needs sql: one SELECT"
+    tables: dict[str, tuple[str, str]] = {}
+    for raw in paths:
+        try:
+            path = _safe_path(sandbox, str(raw))
+            _workspace_gate(sandbox, str(raw), path, "read")
+        except ValueError as e:
+            return f"ERROR: {e}"
+        if path.suffix.lower() != ".csv" and not _is_xlsx(path):
+            return f"ERROR: {raw} is not a CSV or Excel (.xlsx) file"
+        if not path.is_file():
+            return f"ERROR: no such file {raw}"
+        if path.stat().st_size > _MAX_QUERY_BYTES:
+            return f"ERROR: {raw} is larger than {_MAX_QUERY_BYTES:,} bytes"
+        name = re.sub(r"[^a-z0-9_]", "_", path.stem.lower()) or "data"
+        if name in tables:
+            return f"ERROR: two files would both be the table {name}"
+        text = _xlsx_as_csv(path) if _is_xlsx(path) else path.read_text(encoding="utf-8", errors="replace")
+        tables[name] = (str(raw), text)
+    return query_tables(tables, sql)
+
+
+def _xlsx_as_csv(path: Path) -> str:
+    """The first sheet of a workbook as CSV text, read through the same isolated
+    parser as op=read; a formula cell contributes its cached value. Without it,
+    an agent that wrote a workbook fell back to a shell command to total it."""
+    return xlsx_bytes_as_csv(_xlsx_bytes(path))
+
+
+def _cell_value(cell: dict) -> Any:
+    """A formula cell's stored result, or the value Lightwork computed."""
+    stored = cell.get("cached_value")
+    return stored if stored is not None else cell.get("computed_value", "")
+
+
+def xlsx_bytes_sheet_names(data: bytes) -> list[str]:
+    """The sheet names of a workbook already in memory, in order."""
+    import ast
+
+    info = _xlsx_isolated_bytes(data, "spreadsheet_info")  # "xlsx sheets {'Summary': (3, 2), ...}"
+    dims = ast.literal_eval(info.split(" ", 2)[2]) if info.startswith("xlsx sheets ") else {}
+    return [str(name) for name in dims] if isinstance(dims, dict) else []
+
+
+def xlsx_bytes_as_csv(data: bytes, sheet: str | None = None) -> str:
+    """:func:`_xlsx_as_csv` for a workbook already in memory (an attachment);
+    ``sheet`` names one, the first by default."""
+    import csv
+    import json
+
+    rows = json.loads(_xlsx_isolated_bytes(data, "spreadsheet_read", sheet=sheet, limit=_XLSX_QUERY_ROWS))
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    for row in rows:
+        writer.writerow(["" if cell is None else _cell_value(cell) if isinstance(cell, dict) else cell
+                         for cell in row])
+    return out.getvalue()

@@ -14,6 +14,10 @@
   var api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.lwMarkdown = api;
+  if (root.document) {
+    root.addEventListener('beforeprint', function () { api.preparePrint(root.document); });
+    root.addEventListener('afterprint', function () { api.finishPrint(root.document); });
+  }
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   'use strict';
 
@@ -68,7 +72,8 @@
     while (i < n) {
       var ch = text[i];
       rest = text.slice(i);
-      if (ch === '\\' && i + 1 < n && /[\\`*_{}\[\]()#+\-.!~|>]/.test(text[i + 1])) {
+      // Any ASCII punctuation may be escaped (CommonMark): models write "\$8,400".
+      if (ch === '\\' && i + 1 < n && /[!-\/:-@\[-`{-~]/.test(text[i + 1])) {
         buf += text[i + 1]; i += 2; continue;
       }
       if (ch === '`') {
@@ -331,6 +336,19 @@
     if (text == null) text = el.textContent;
     var doc = el.ownerDocument || document;
     var frag = render(text, doc);
+    var chat = el.closest('.chat-shell');
+    if (chat || el.hasAttribute('data-user-content')) {
+      frag.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,th,td').forEach(function (block) { block.dir = 'auto'; });
+    }
+    if (chat) frag.querySelectorAll('table').forEach(function (table) {
+      var region = doc.createElement('div');
+      var i18n = doc.defaultView.LightworkI18n;
+      region.className = 'answer-table-scroll';
+      region.tabIndex = 0;
+      region.setAttribute('role', 'region');
+      region.setAttribute('aria-label', i18n ? i18n.text('Scrollable table') : 'Scrollable table');
+      table.replaceWith(region); region.append(table);
+    });
     while (el.firstChild) el.removeChild(el.firstChild);
     el.appendChild(frag);
     el.removeAttribute('data-markdown');
@@ -344,5 +362,54 @@
     });
   }
 
-  return { render: render, renderInto: renderInto, upgrade: upgrade, safeHref: safeHref };
+  function finishPrint(doc) {
+    doc.querySelectorAll('.answer-print-table').forEach(function (node) { node.remove(); });
+    doc.querySelectorAll('.answer-print-source').forEach(function (node) { node.classList.remove('answer-print-source'); });
+    doc.querySelectorAll('details[data-print-open]').forEach(function (node) {
+      node.open = false; node.removeAttribute('data-print-open');
+    });
+  }
+
+  function preparePrint(doc) {
+    if (!doc.body.classList.contains('chat-shell')) return;
+    finishPrint(doc);
+    doc.querySelectorAll('details[data-answer-disclosure="artifact-previews"]:not([open])').forEach(function (node) {
+      node.setAttribute('data-print-open', ''); node.open = true;
+    });
+    doc.querySelectorAll('.prose table, .deliverable__table').forEach(function (source) {
+      var columns = source.rows[0] ? source.rows[0].cells.length : 0;
+      if (columns <= 6 || source.querySelector('[colspan],[rowspan]')) return;
+      var view = doc.createElement('div');
+      var i18n = doc.defaultView.LightworkI18n;
+      view.className = 'answer-print-table';
+      // Keep the first column alongside later columns so a printed row is
+      // identifiable across pages. Each group gets its own repeated headers.
+      for (var start = 1; start < columns; start += 5) {
+        var end = Math.min(start + 5, columns);
+        var group = source.cloneNode(true);
+        group.removeAttribute('id');
+        group.querySelectorAll('colgroup,[id]').forEach(function (node) {
+          if (node.tagName === 'COLGROUP') node.remove();
+          else node.removeAttribute('id');
+        });
+        Array.from(group.rows).forEach(function (row) {
+          Array.from(row.cells).forEach(function (cell, index) {
+            if (index && (index < start || index >= end)) cell.remove();
+          });
+        });
+        var caption = group.caption || group.createCaption();
+        var unit = 'Columns {start}–{end}';
+        var startLabel = start === 1 ? 1 : start + 1;
+        var label = i18n ? i18n.text(unit, {start: startLabel, end: end}) : 'Columns ' + startLabel + '–' + end;
+        if (start > 1) label += i18n ? i18n.text(' · first column repeated') : ' · first column repeated';
+        caption.appendChild(doc.createTextNode((caption.textContent ? ' · ' : '') + label));
+        view.append(group);
+      }
+      source.classList.add('answer-print-source');
+      source.after(view);
+    });
+  }
+
+  return { render: render, renderInto: renderInto, upgrade: upgrade, safeHref: safeHref,
+    preparePrint: preparePrint, finishPrint: finishPrint };
 });

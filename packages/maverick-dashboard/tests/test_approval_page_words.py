@@ -106,7 +106,7 @@ def test_the_card_shows_the_exact_command_to_the_person_who_may_read_it(env, mon
     technical = card.index("Technical details")
     assert "5ac93412" not in card[:technical]
     assert "5ac93412" in card[technical:]
-    spending = re.search(r"<dt>Spending</dt><dd>(.*?)</dd>", card, re.DOTALL)
+    spending = re.search(r"<dt>Maximum spending</dt><dd>(.*?)</dd>", card, re.DOTALL)
     assert spending is not None
     assert "{" not in spending.group(1) and "sha256" not in spending.group(1).lower()
     assert "spending limit still applies" in spending.group(1)

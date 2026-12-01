@@ -26,14 +26,11 @@ test('Help reviews the actual redacted support report before downloading its exa
   expect(JSON.parse(await page.locator('#support-preview').textContent())).toEqual(report.bundle);
   const sizes=await page.locator('#support-center').evaluate(node=>({width:document.documentElement.clientWidth,right:node.getBoundingClientRect().right,scroll:node.scrollWidth,inner:node.clientWidth}));
   expect(sizes.right).toBeLessThanOrEqual(sizes.width+1);expect(sizes.scroll).toBeLessThanOrEqual(sizes.inner+1);
-  // The report's follow-up links and the task bug-report form (added with the
-  // same FAB-clearing layout class) must each stay clear of the Copilot button.
-  const followups=page.locator('.support-followups');await expect(followups).toHaveCount(4);
-  const fab=await page.locator('#mv-copilot-fab').boundingBox();
-  for(const item of await followups.all()){
-    const links=await item.boundingBox();
-    expect(links&&fab&&!(links.x+links.width>fab.x&&links.x<fab.x+fab.width&&links.y+links.height>fab.y&&links.y<fab.y+fab.height)).toBeTruthy();
-  }
+  await expect(page.locator('.support-followups')).toHaveCount(4);
+  // Copilot belongs to the header so it cannot overlap the report's actions.
+  const launcher=page.locator('.topbar #mv-copilot-fab');
+  await expect(launcher).toBeVisible();
+  expect(await launcher.evaluate(node=>getComputedStyle(node).position)).not.toBe('fixed');
   await page.screenshot({path:info.outputPath('help-320.png'),fullPage:true});
   await page.locator('#support-confirm').check();
   const pending=page.waitForEvent('download');await page.getByRole('button',{name:'Download reviewed report',exact:true}).click();
@@ -101,16 +98,20 @@ test('recovery storage retires discarded copies while retaining saved work and r
   await page.goto('/workflow-builder');await expect(page.locator('.draft-recovery')).toBeVisible();
   const context=await page.locator('meta[name="lightwork-draft-context"]').getAttribute('content');
   const headers={'X-Lightwork-Draft-Context':context},slots=[crypto.randomBytes(32).toString('hex'),crypto.randomBytes(32).toString('hex')];
+  const before=await json(await request.get('/api/v1/drafts/storage',{headers}));
   for(let i=0;i<slots.length;i++){
     const current=await json(await request.get('/api/v1/drafts/'+slots[i],{headers}));
     await json(await request.put('/api/v1/drafts/'+slots[i],{headers,data:{expected_revision:current.revision,operation_id:crypto.randomUUID(),payload:i?{brief:'Synthetic current saved work'}:null}}));
   }
   const old=await json(await request.get('/api/v1/drafts/'+slots[0],{headers}));
   const storage=page.locator('.draft-recovery details').filter({has:page.getByText('Manage recovery storage',{exact:true})});
-  await storage.locator('summary').click();await expect(storage.getByRole('status')).toContainText('1 discarded copies');
+  await storage.locator('summary').click();
+  await expect(storage.getByRole('status')).toContainText(`${before.discarded+1} discarded copies`);
   await storage.getByRole('button',{name:'Free discarded recovery space',exact:true}).click();
   await expect(page.locator('#mv-confirm')).toBeVisible();await page.locator('#mv-confirm-ok').click();
   await expect(storage.getByRole('status')).toContainText('Discarded recovery space freed.');
+  const after=await json(await request.get('/api/v1/drafts/storage',{headers}));
+  expect(after.discarded).toBe(0);expect(after.saved).toBe(before.saved+1);
   expect((await request.put('/api/v1/drafts/'+slots[0],{headers,data:{expected_revision:old.revision,operation_id:crypto.randomUUID(),payload:{brief:'Stale tab must be refused'}}})).status()).toBe(409);
   expect((await json(await request.get('/api/v1/drafts/'+slots[1],{headers}))).payload).toEqual({brief:'Synthetic current saved work'});
 });

@@ -42,7 +42,7 @@ def _badge(page):
 def _recents(client):
     sidebar = client.get("/chat").text.split('id="content"')[0]
     return dict(re.findall(
-        r'<li><a\b[^>]*data-conversation-root="(\d+)"[^>]*>.*?</a>(.*?)</li>', sidebar, re.DOTALL,
+        r'<li>\s*<a\b[^>]*data-conversation-root="(\d+)"[^>]*>.*?</a>(.*?)</li>', sidebar, re.DOTALL,
     ))
 
 
@@ -53,6 +53,9 @@ def test_status_words_cover_the_orchestrator_states():
     assert status_label("blocked") == "Paused"
     assert status_label("blocked", "provider_connection") == "Stopped"
     assert status_label("blocked", "spending_limit") == "Paused"
+    assert status_label("blocked", "question_waiting") == "Waiting for your answer"
+    assert status_label("blocked", "decision_waiting") == "Waiting for your decision"
+    assert status_label("active", "approval_waiting") == "Waiting for approval"
     assert status_label("cancelled") == "Stopped"
     assert status_label("done") == "Done"
     assert status_label("failed") == "Failed"

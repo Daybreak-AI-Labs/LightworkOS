@@ -324,9 +324,11 @@ def _require_cli_execution_allowed() -> None:
 
 
 # Servers choose a tenant per request or job; workspace and setup commands
-# manage the roster itself. They never adopt the owner's workspace.
+# manage the roster itself. They never adopt the owner's workspace. The job
+# worker does: its queue file is the current workspace's, and `schedule add`
+# and the dashboard both write the owner's workspace queue.
 _NO_OWNER_WORKSPACE = frozenset({
-    "dashboard", "serve", "mcp", "worker", "gateway", "a2a", "tenant", "init",
+    "dashboard", "serve", "mcp", "gateway", "a2a", "tenant", "init",
     "installation-maintenance", "channel-maintenance",
 })
 
@@ -4278,7 +4280,9 @@ def start(
         n_runs = max(1, repeat)
         for _run_i in range(n_runs):
             world = open_world(ctx.obj["db"])
-            goal_id = world.create_goal(title, description)
+            from ._local_owner import goal_owner
+
+            goal_id = world.create_goal(title, description, owner=goal_owner())
             _mark_sample(world, goal_id, sample)
             _label = f" [{_run_i + 1}/{n_runs}]" if n_runs > 1 else ""
             click.echo(f"goal #{goal_id} created{_label}: {title}")
@@ -4541,7 +4545,9 @@ def chat(ctx, max_depth: int, max_dollars: float, workdir) -> None:
                 continue
 
             title = full.splitlines()[0][:80]
-            goal_id = world.create_goal(title, full)
+            from ._local_owner import goal_owner
+
+            goal_id = world.create_goal(title, full, owner=goal_owner())
             # Record the user's turn so run_goal threads it (and the assistant's
             # reply, which run_goal appends) into the next turn's context.
             world.append_turn(conversation.id, "user", full, goal_id=goal_id)
@@ -5151,6 +5157,11 @@ def _run_until_stopped(server) -> None:
                     runner.run(server.stop())
                 finally:
                     _finish_sigterm(stopping)
+            finally:
+                # If SIGTERM arrived on a path that did not raise KeyboardInterrupt
+                # (for example while server.run() was already finishing), end
+                # before Runner.__exit__ blocks in shutdown_default_executor().
+                _finish_sigterm(stopping)
     except KeyboardInterrupt:
         click.echo("\nshutting down...")
         asyncio.run(server.stop())
@@ -7356,7 +7367,9 @@ def watch(ctx, path: str, run: bool, max_dollars: float | None) -> None:
                 continue
             world = open_world(ctx.obj["db"])
             budget = _cli_task_budget(title, max_dollars, 2.0)
-            goal_id = world.create_goal(title or "watch-mode goal", goal_text)
+            from ._local_owner import goal_owner
+
+            goal_id = world.create_goal(title or "watch-mode goal", goal_text, owner=goal_owner())
             click.echo(click.style(f"  -> goal #{goal_id}", fg="bright_black"))
             try:
                 with _cli_sandbox(k, workdir=str(p.parent if p.is_file() else p)) as sandbox:
@@ -7522,56 +7535,61 @@ def audit_verify(
             err=True,
         )
 
-    any_break = False
-    for path in paths:
-        breaks = verify_chain(path, pubkey_hex=pubkey)
-        if breaks and all(b.reason == "unsigned" for b in breaks):
-            # Default deployment: signing was never on. One actionable line
-            # instead of per-row tamper vocabulary -- but still exit 1, so
-            # automation cannot pass unverifiable evidence as clean.
+    from ..audit.signing import shared_keys_for
+
+    # The CLI adopts the owner's workspace; a file in the shared activity log
+    # is still checked against the shared key it was signed with.
+    with shared_keys_for(anchor_dir):
+        any_break = False
+        for path in paths:
+            breaks = verify_chain(path, pubkey_hex=pubkey)
+            if breaks and all(b.reason == "unsigned" for b in breaks):
+                # Default deployment: signing was never on. One actionable line
+                # instead of per-row tamper vocabulary -- but still exit 1, so
+                # automation cannot pass unverifiable evidence as clean.
+                any_break = True
+                click.echo(
+                    f"UNVERIFIABLE: {path} — {len(breaks)} unsigned row(s); audit "
+                    "signing is off. Set [audit] sign = true in "
+                    "~/.maverick/config.toml (or MAVERICK_AUDIT_SIGN=1) so future "
+                    "rows are hash-chained and tamper-evident.",
+                    err=True,
+                )
+            elif breaks:
+                any_break = True
+                click.echo(f"FAIL: {len(breaks)} issue(s) in {path}", err=True)
+                for b in breaks:
+                    click.echo(f"  line {b.line_no}: {b.reason} — {b.detail}", err=True)
+            else:
+                click.echo(f"OK: chain intact ({path})")
+
+        # Cross-file check: a whole deleted/truncated day-file is invisible to the
+        # per-file chain above; the signed tip-ledger catches it.
+        anchor_breaks = verify_anchors(anchor_dir, pubkey_hex=pubkey)
+        if anchor_breaks:
             any_break = True
             click.echo(
-                f"UNVERIFIABLE: {path} — {len(breaks)} unsigned row(s); audit "
-                "signing is off. Set [audit] sign = true in "
-                "~/.maverick/config.toml (or MAVERICK_AUDIT_SIGN=1) so future "
-                "rows are hash-chained and tamper-evident.",
+                f"FAIL: {len(anchor_breaks)} cross-file tip-ledger issue(s) in {anchor_dir}",
                 err=True,
             )
-        elif breaks:
-            any_break = True
-            click.echo(f"FAIL: {len(breaks)} issue(s) in {path}", err=True)
-            for b in breaks:
-                click.echo(f"  line {b.line_no}: {b.reason} — {b.detail}", err=True)
+            for b in anchor_breaks:
+                click.echo(f"  anchor: {b.reason} — {b.detail}", err=True)
         else:
-            click.echo(f"OK: chain intact ({path})")
+            click.echo(f"OK: tip-ledger intact ({anchor_dir})")
 
-    # Cross-file check: a whole deleted/truncated day-file is invisible to the
-    # per-file chain above; the signed tip-ledger catches it.
-    anchor_breaks = verify_anchors(anchor_dir, pubkey_hex=pubkey)
-    if anchor_breaks:
-        any_break = True
-        click.echo(
-            f"FAIL: {len(anchor_breaks)} cross-file tip-ledger issue(s) in {anchor_dir}",
-            err=True,
-        )
-        for b in anchor_breaks:
-            click.echo(f"  anchor: {b.reason} — {b.detail}", err=True)
-    else:
-        click.echo(f"OK: tip-ledger intact ({anchor_dir})")
-
-    # State the deletions the tip-ledger stopped reporting as breaks. Without
-    # this line "OK" would read as "nothing was removed" when the truth is
-    # "these days were removed by policy and here is the signed record".
-    from ..audit.signing import retention_purged_days
-    retired = retention_purged_days(anchor_dir)
-    if retired:
-        click.echo(
-            f"note: {len(retired)} day-file(s) retired by [retention] policy "
-            "and recorded in the signed tip-ledger:")
-        for entry in retired:
+        # State the deletions the tip-ledger stopped reporting as breaks. Without
+        # this line "OK" would read as "nothing was removed" when the truth is
+        # "these days were removed by policy and here is the signed record".
+        from ..audit.signing import retention_purged_days
+        retired = retention_purged_days(anchor_dir)
+        if retired:
             click.echo(
-                f"  {entry.get('day')}: {entry.get('row_count')} row(s), "
-                f"tip {str(entry.get('tip_hash'))[:12]}...")
+                f"note: {len(retired)} day-file(s) retired by [retention] policy "
+                "and recorded in the signed tip-ledger:")
+            for entry in retired:
+                click.echo(
+                    f"  {entry.get('day')}: {entry.get('row_count')} row(s), "
+                    f"tip {str(entry.get('tip_hash'))[:12]}...")
 
     if any_break:
         raise SystemExit(1)

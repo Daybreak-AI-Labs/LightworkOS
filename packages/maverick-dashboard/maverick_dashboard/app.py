@@ -227,6 +227,7 @@ templates.env.filters["identity"] = _idfmt.humanize_principal
 templates.env.filters["role_label"] = _idfmt.role_label
 templates.env.filters["permission_label"] = _idfmt.permission_label
 templates.env.filters["humanize"] = _idfmt.humanize
+templates.env.filters["job_title"] = _idfmt.job_title
 templates.env.filters["known_label"] = _idfmt.known_label
 from .approval_labels import action_label as _approval_action_label  # noqa: E402
 
@@ -875,6 +876,26 @@ async def _install_automation_scheduler() -> None:
         log.exception("automation worker not started")
 
 
+async def _install_schedule_runner() -> None:
+    """Run due Automations schedules in this process (schedule_runner). No-op
+    under TestClient, when scheduling is off, or when tasks run elsewhere."""
+    try:
+        from maverick_dashboard import schedule_runner
+
+        await run_in_threadpool(schedule_runner.start)
+    except Exception:  # pragma: no cover - never block startup
+        log.exception("schedule runner not started")
+
+
+async def _stop_schedule_runner() -> None:
+    try:
+        from maverick_dashboard import schedule_runner
+
+        await run_in_threadpool(schedule_runner.stop)
+    except Exception:  # pragma: no cover -- shutdown continues
+        log.exception("schedule runner did not stop cleanly")
+
+
 async def _start_privacy_discovery_remediation_scheduler() -> None:
     try:
         from maverick_dashboard.privacy_data_discovery_scheduler import (
@@ -1380,6 +1401,7 @@ async def _lifespan(app: FastAPI):
         # was stopped is claimed at once, and run beside the warm-up it
         # stretched from about 0.3 s to 3 s and delayed serving by as much.
         await _install_automation_scheduler()
+        await _install_schedule_runner()
         supervisor.phase = "running"
         from maverick.runtime_configuration import start as start_runtime_receipt
         runtime_receipt = start_runtime_receipt("dashboard")
@@ -1391,6 +1413,8 @@ async def _lifespan(app: FastAPI):
             runtime_receipt.close()
         from .local_runtime_service import shutdown as stop_local_ai
 
+        # No new scheduled task starts while in-flight goals drain.
+        await _stop_schedule_runner()
         try:
             # Close goal admission and drain in-flight goals first: a goal still
             # running against the managed local server would otherwise lose it
@@ -1457,6 +1481,17 @@ def require_page_visible(request: Request, path: str) -> None:
         raise HTTPException(status_code=403, detail="this page is not enabled for your role")
 
 
+# Public submission routes write to the workspace their link names (a form
+# token, a rights-request page), never to the visitor's selected workspace, and
+# accept submissions from people without a session. The stale-tab check has
+# nothing to protect there; it only refused a signed-in person testing a form.
+_PUBLIC_SUBMISSION_ROUTES = frozenset({
+    "/form/{token}",
+    "/api/v1/public/rights/{slug}/requests",
+    "/api/v1/public/rights/verify/{token}",
+})
+
+
 async def enforce_expected_workspace_tenant(
     request: Request = None,  # type: ignore[assignment]
 ) -> None:
@@ -1470,6 +1505,9 @@ async def enforce_expected_workspace_tenant(
     explicit authority paths and are not made dependent on browser state.
     """
     if request is None or request.method in _CSRF_SAFE_METHODS:
+        return
+    route = request.scope.get("route")
+    if getattr(route, "path", None) in _PUBLIC_SUBMISSION_ROUTES:
         return
     expected = str(
         getattr(request.state, "workspace_expected_tenant", "") or ""
@@ -2065,6 +2103,12 @@ from .starter_teams_api import create_page_router as create_starter_teams_page_r
 from .starter_teams_api import router as starter_teams_router  # noqa: E402
 
 app.include_router(department_team_updates_router)
+from .legal_workspace_api import create_page_router as create_legal_page_router  # noqa: E402
+from .legal_workspace_api import router as legal_workspace_router  # noqa: E402
+
+app.include_router(legal_workspace_router)
+app.include_router(create_legal_page_router(templates))
+
 app.include_router(starter_teams_router)
 app.include_router(starter_team_schedule_router)
 app.include_router(create_starter_teams_page_router(templates))
@@ -2403,6 +2447,9 @@ from .session_expiry import router as session_expiry_router  # noqa: E402
 
 app.include_router(local_owner_router)
 app.include_router(local_owner_mfa_router)
+from .passphrase_change import router as passphrase_change_router  # noqa: E402
+
+app.include_router(passphrase_change_router)
 app.include_router(session_expiry_router)
 # The page shell's sign-in timer (lightwork-session.js): when this browser's
 # sign-in ends and how to stay signed in. None when nobody is signed in.
@@ -2561,7 +2608,9 @@ async def _reclaim_orphans() -> None:
             from maverick.paths import current_tenant_id_strict
             if current_tenant_id_strict() is None:
                 from .orphan_sweeper import reclaim_registered_sqlite
-                n += reclaim_registered_sqlite(_world)
+                # Workspace worlds hold every task once a workspace is selected:
+                # recover their stranded queued goals at start-up too.
+                n += reclaim_registered_sqlite(_world, statuses=startup_reclaim_statuses())
         if n:
             log.warning("reclaimed %d orphan goal(s) from prior crash", n)
     except Exception:
@@ -4487,7 +4536,7 @@ def overview(request: Request) -> HTMLResponse:
 
 
 @app.get("/redact", response_class=HTMLResponse)
-async def redact_page(request: Request) -> HTMLResponse:
+def redact_page(request: Request) -> HTMLResponse:
     """Granular redaction UI (preview/select/scrub via /api/v1/redact/preview)."""
     return templates.TemplateResponse(request, "redact.html", {})
 
@@ -4565,7 +4614,7 @@ def workforce_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/learning", response_class=HTMLResponse)
-async def learning_page(request: Request) -> HTMLResponse:
+def learning_page(request: Request) -> HTMLResponse:
     """Accumulated learning: which learning systems are on, and the durable,
     per-tenant judgement the workforce has accumulated (Operating Record +
     grounded outcomes + self-taught capabilities). Read-only; same numbers as
@@ -4583,11 +4632,22 @@ async def learning_page(request: Request) -> HTMLResponse:
         {
             "snap": snap,
             "learning_can_manage": has_global_permission(request, "admin"),
+            "learning_from_owner_tasks": _learns_from_owner_tasks(),
             "agent_feedback": _agent_feedback_summary(),
             "flow_feedback": _flow_feedback_summary(),
             "learning_can_operate": has_permission(request, "operate"),
         },
     )
+
+
+def _learns_from_owner_tasks() -> bool:
+    """Whether skill learning may use the owner's own tasks (only person here)."""
+    try:
+        from maverick.memory_ownership import sole_person
+
+        return bool(sole_person())
+    except Exception:  # unreadable: the page says nothing rather than guess
+        return False
 
 
 def _agent_feedback_summary() -> list[dict]:
@@ -4624,7 +4684,7 @@ def _flow_feedback_summary() -> list[dict]:
 
 
 @app.get("/perf", response_class=HTMLResponse)
-async def perf_page(request: Request) -> HTMLResponse:
+def perf_page(request: Request) -> HTMLResponse:
     """Admin diagnostics: SLA + benchmark history (data via /api/v1/perf)."""
     return templates.TemplateResponse(request, "perf.html", {})
 
@@ -4692,6 +4752,7 @@ def goals_page(request: Request, owner: str = "", include: str = "") -> HTMLResp
         "task_search_continuation": task_page["continuation"],
         "task_views_available": task_views_available,
         "work_details_available": page_visible(request, "/work-details") and has_permission(request, "operate"),
+        "background_available": page_visible(request, "/my-work") and has_permission(request, "view"),
         "page_size": GOALS_PAGE_SIZE,
         "has_more": has_more,
         "next_offset": GOALS_PAGE_SIZE if has_more else 0,
@@ -4815,7 +4876,7 @@ def goal_set_project(
 
 
 @app.get("/styles", response_class=HTMLResponse)
-async def styles_page(request: Request) -> HTMLResponse:
+def styles_page(request: Request) -> HTMLResponse:
     """Output styles -- the response style applied to every run."""
     require_global_permission(request, "operate")
     from maverick.styles import active_style_name, all_styles
@@ -4938,7 +4999,7 @@ def deliverables_page(request: Request, role: str = "") -> HTMLResponse:
 
 
 @app.get("/action-center", response_class=HTMLResponse)
-async def action_center_page(request: Request) -> HTMLResponse:
+def action_center_page(request: Request) -> HTMLResponse:
     from .action_center_api import require_enabled
     from .draft_api import context_for
     from .navigation_api import areas_redirect
@@ -4954,7 +5015,7 @@ async def action_center_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/workflow-readiness", response_class=HTMLResponse)
-async def workflow_readiness_page(request: Request) -> HTMLResponse:
+def workflow_readiness_page(request: Request) -> HTMLResponse:
     from maverick import config
 
     from .workflow_readiness import for_request
@@ -4979,7 +5040,7 @@ def workspaces_alias() -> RedirectResponse:
 
 
 @app.get("/tenants", response_class=HTMLResponse)
-async def tenants_page(request: Request) -> HTMLResponse:
+def tenants_page(request: Request) -> HTMLResponse:
     """Operator console: the provisioned-tenant roster (status / plan / quota).
 
     Cross-tenant control-plane data, so it is admin-only: the RBAC "admin"
@@ -5078,7 +5139,7 @@ def _tenant_overview_rows() -> list[dict]:
 
 
 @app.get("/tenants/overview", response_class=HTMLResponse)
-async def tenants_overview_page(request: Request) -> HTMLResponse:
+def tenants_overview_page(request: Request) -> HTMLResponse:
     """Multi-tenant view: per-tenant goal/spend rollup for the operator.
 
     Admin-only exactly like ``/tenants`` (cross-tenant control-plane data):
@@ -5127,7 +5188,7 @@ def _feature_label(feature: str) -> str:
 
 
 @app.get("/tenants/{tenant_id}/features", response_class=HTMLResponse)
-async def tenant_features_page(request: Request, tenant_id: str) -> HTMLResponse:
+def tenant_features_page(request: Request, tenant_id: str) -> HTMLResponse:
     """Per-tenant feature overrides: toggle individual capabilities on/off on
     top of the tenant's plan (tier).
 
@@ -5187,7 +5248,7 @@ async def tenant_features_page(request: Request, tenant_id: str) -> HTMLResponse
 
 
 @app.get("/skills", response_class=HTMLResponse)
-async def skills_page(request: Request) -> HTMLResponse:
+def skills_page(request: Request) -> HTMLResponse:
     # Same opt-in the create/install API enforces; the page only reads it so
     # it can say "switched off" instead of offering forms that would fail.
     from maverick.skills import url_install_allowed
@@ -5201,7 +5262,7 @@ async def skills_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/learned", response_class=HTMLResponse)
-async def learned_page(request: Request) -> HTMLResponse:
+def learned_page(request: Request) -> HTMLResponse:
     """Self-learning observability: the learned-capability ledger + the
     on-disk generated tools, with a remove action per generated tool."""
     from .api import _learned_snapshot
@@ -5259,8 +5320,9 @@ def spend_page(request: Request) -> HTMLResponse:
     value_view = value_scope(request)
     w = _world()
     episodes = w.list_episodes(limit=50, owner=owner)
-    from maverick.cost_provenance import for_goal, runtime_basis
-    episode_provenance = {e.id: {"runtime_basis": runtime_basis(e.cost_dollars), **for_goal(e.goal_id)} for e in episodes}
+    from maverick.cost_provenance import for_goals, runtime_basis
+    provenance = for_goals([e.goal_id for e in episodes])  # one ledger read for the page
+    episode_provenance = {e.id: {"runtime_basis": runtime_basis(e.cost_dollars), **provenance[e.goal_id]} for e in episodes}
     # Task titles for the table (the episodes are already scoped to the caller).
     goal_titles: dict[int, str] = {}
     try:
@@ -5624,7 +5686,7 @@ async def vendor_detail_page(request: Request, vendor_id: str) -> HTMLResponse:
 
 
 @app.get("/privacy/dsar/{request_id}", response_class=HTMLResponse)
-async def dsar_detail_page(request: Request, request_id: str) -> HTMLResponse:
+def dsar_detail_page(request: Request, request_id: str) -> HTMLResponse:
     """One DSAR with its fulfillment trail: the SLA clock, identity
     verification, collection sources, and the response link's delivery
     state (reads used against the cap; never the token itself)."""
@@ -5681,7 +5743,7 @@ async def dsar_detail_page(request: Request, request_id: str) -> HTMLResponse:
 
 
 @app.get("/consent", response_class=HTMLResponse)
-async def consent_preferences_page(request: Request) -> HTMLResponse:
+def consent_preferences_page(request: Request) -> HTMLResponse:
     """Consumer consent operations, separate from agent-action approvals."""
     require_permission(request, "operate")
     from maverick import consent_analytics, consent_preferences, consent_registry
@@ -5699,7 +5761,7 @@ async def consent_preferences_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/consent/publishing", response_class=HTMLResponse)
-async def consent_publishing_page(request: Request) -> HTMLResponse:
+def consent_publishing_page(request: Request) -> HTMLResponse:
     """Versioned public experience configuration, promotion, and rollback."""
     require_permission(request, "operate")
     from collections.abc import Mapping
@@ -5729,7 +5791,7 @@ async def consent_publishing_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/consent/experiments", response_class=HTMLResponse)
-async def consent_experiments_page(request: Request) -> HTMLResponse:
+def consent_experiments_page(request: Request) -> HTMLResponse:
     """Governed consent presentation experiments and bounded analytics."""
 
     require_permission(request, "operate")
@@ -5747,7 +5809,7 @@ async def consent_experiments_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/consent/delivery", response_class=HTMLResponse)
-async def consent_delivery_page(request: Request) -> HTMLResponse:
+def consent_delivery_page(request: Request) -> HTMLResponse:
     """Durable signed preference-delivery operations and recovery."""
     require_permission(request, "operate")
     from maverick import consent_delivery
@@ -5765,7 +5827,7 @@ async def consent_delivery_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/consent/public-clients", response_class=HTMLResponse)
-async def consent_public_clients_page(request: Request) -> HTMLResponse:
+def consent_public_clients_page(request: Request) -> HTMLResponse:
     """Origin-bound public SDK enrollment and capability revocation."""
     require_permission(request, "operate")
     from .consent_public_admin_api import _enabled
@@ -5800,7 +5862,7 @@ def consent_profile_data_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/consent/scan-inventory", response_class=HTMLResponse)
-async def consent_scan_inventory_page(request: Request) -> HTMLResponse:
+def consent_scan_inventory_page(request: Request) -> HTMLResponse:
     """Scheduled, reviewed-only browser tracker discovery operations."""
 
     require_permission(request, "operate")
@@ -5818,7 +5880,7 @@ async def consent_scan_inventory_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/consent/scan-notice-proposals", response_class=HTMLResponse)
-async def consent_scan_notice_proposals_page(request: Request) -> HTMLResponse:
+def consent_scan_notice_proposals_page(request: Request) -> HTMLResponse:
     """Reviewed scan-to-structured-disclosure proposal workbench."""
 
     require_permission(request, "operate")
@@ -5846,7 +5908,7 @@ def _trust_center_branding_enabled() -> bool:
 
 
 @app.get("/consent/trust-center-authority", response_class=HTMLResponse)
-async def consumer_trust_center_authority_page(request: Request) -> HTMLResponse:
+def consumer_trust_center_authority_page(request: Request) -> HTMLResponse:
     """Digest-only Trust Center context and four-eyes authority workbench."""
 
     require_permission(request, "operate")
@@ -5908,7 +5970,7 @@ def data_use_governance_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/data-use/providers", response_class=HTMLResponse)
-async def data_use_providers_page(request: Request) -> HTMLResponse:
+def data_use_providers_page(request: Request) -> HTMLResponse:
     """Controlled Snowflake and Databricks enrollment/execution workspace."""
 
     require_permission(request, "operate")
@@ -6053,7 +6115,7 @@ def privacy_rights_consumer_delivery_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/privacy/rights-form", response_class=HTMLResponse)
-async def privacy_rights_form_page(request: Request) -> HTMLResponse:
+def privacy_rights_form_page(request: Request) -> HTMLResponse:
     """Administration of the public rights-request form: properties, the
     public link and embed snippet, and the email templates."""
     require_permission(request, "operate")
@@ -6067,7 +6129,7 @@ async def privacy_rights_form_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/privacy/notice-governance", response_class=HTMLResponse)
-async def privacy_notice_governance_page(request: Request) -> HTMLResponse:
+def privacy_notice_governance_page(request: Request) -> HTMLResponse:
     """Approval-gated privacy-notice publication-intent workbench."""
 
     require_permission(request, "operate")
@@ -6087,7 +6149,7 @@ async def privacy_notice_governance_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/privacy/board", response_class=HTMLResponse)
-async def privacy_board_page(request: Request) -> HTMLResponse:
+def privacy_board_page(request: Request) -> HTMLResponse:
     """The privacy command center: the whole program on one live board --
     KPI tiles with deltas, the risk mix and burn-down, 12 months of
     throughput, DSAR SLA runway, transfer safeguards, AI Act tiers, and
@@ -6098,7 +6160,7 @@ async def privacy_board_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/privacy/report", response_class=HTMLResponse)
-async def privacy_report_page(request: Request) -> HTMLResponse:
+def privacy_report_page(request: Request) -> HTMLResponse:
     """The privacy program report: a print-friendly board pack over every
     register. Same operate floor as the workspace it summarizes."""
     require_permission(request, "operate")
@@ -6133,7 +6195,7 @@ def third_party_intelligence_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/governance-agents", response_class=HTMLResponse)
-async def governance_agents_page(request: Request) -> HTMLResponse:
+def governance_agents_page(request: Request) -> HTMLResponse:
     """Closed packaged agents over server-resolved governance evidence."""
 
     require_permission(request, "view")
@@ -7149,7 +7211,7 @@ async def governance_workspace_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/security/threats", response_class=HTMLResponse)
-async def platform_threats_page(request: Request) -> HTMLResponse:
+def platform_threats_page(request: Request) -> HTMLResponse:
     """Internal Lightwork platform threat-hunter console."""
     require_permission(request, "operate")
     from maverick import platform_hunt
@@ -7166,7 +7228,7 @@ async def platform_threats_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/security/soc", response_class=HTMLResponse)
-async def environment_threats_page(request: Request) -> HTMLResponse:
+def environment_threats_page(request: Request) -> HTMLResponse:
     """Customer-environment defensive SOC hunter console."""
     require_permission(request, "operate")
     from maverick import env_hunt
@@ -7199,7 +7261,7 @@ async def environment_threats_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/finance/board", response_class=HTMLResponse)
-async def finance_board_page(request: Request) -> HTMLResponse:
+def finance_board_page(request: Request) -> HTMLResponse:
     """The finance command center: the board chassis parameterized to the
     finance department — control tests, close readiness, SoD lint, the
     coverage posture (never an audit opinion), the license renewal runway,
@@ -7211,7 +7273,7 @@ async def finance_board_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/finance", response_class=HTMLResponse)
-async def finance_page(request: Request) -> HTMLResponse:
+def finance_page(request: Request) -> HTMLResponse:
     """The Finance workspace: the same chassis over the finance team's
     assessment types — SOX controls, fraud risk, ITGC, credit risk, and
     close readiness — with the shared review pop-out."""
@@ -7326,10 +7388,14 @@ def savings_page(request: Request, days: int = 90) -> HTMLResponse:
     cfg = resolution["effective_assumptions"]
     value_view = value_scope(request)
     report = savings_mod.compute(_world(), window_days=days, cfg=cfg, owner=value_view["owner"])
+    from .plain_labels import specialist_names
+
     return templates.TemplateResponse(
         request,
         "savings.html",
         {
+            # Work is grouped by the specialist that ran it; show its name.
+            "specialist_names": specialist_names(d.department for d in report.by_department),
             "spend_recorded_at": _newest_cost_at(_world(), value_view["owner"]),
             "days": days,
             "cfg": cfg,
@@ -7416,7 +7482,7 @@ def billing_page(request: Request, format: str = "", period: str = "", receipt_o
             import csv
             import io
 
-            from maverick.cost_provenance import EXPORT_HEADERS, export_fields
+            from maverick.cost_provenance import EXPORT_HEADERS, export_fields, with_sources
 
             from .audit_actions_api import csv_safe
             buf = io.StringIO()
@@ -7424,7 +7490,8 @@ def billing_page(request: Request, format: str = "", period: str = "", receipt_o
             writer.writerow(["Run", "Task", "Started", "Finished", "Result", "Cost (USD)",
                              "Input tokens", "Output tokens", "Tool uses", *EXPORT_HEADERS])
             yield buf.getvalue()
-            for episode in iter_episodes(w, owner=owner, since=start.timestamp(), until=end.timestamp(), finished_only=True):
+            for episode, source in with_sources(iter_episodes(w, owner=owner, since=start.timestamp(),
+                                                              until=end.timestamp(), finished_only=True)):
                 buf.seek(0)
                 buf.truncate(0)
                 writer.writerow([episode.id, episode.goal_id,
@@ -7433,7 +7500,7 @@ def billing_page(request: Request, format: str = "", period: str = "", receipt_o
                                  csv_safe(episode.outcome or ""),
                                  "unknown" if episode.cost_dollars is None else f"{episode.cost_dollars:.6f}",
                                  episode.input_tokens, episode.output_tokens, episode.tool_calls,
-                                 *export_fields(episode)])
+                                 *export_fields(episode, source)])
                 yield buf.getvalue()
             # Practice runs cost real provider money: one labelled row, apart from the real runs.
             from maverick import practice_costs
@@ -7535,7 +7602,7 @@ def _provider_integration_inventory(workspace: dict) -> list[dict]:
 
 
 @app.get("/providers", response_class=HTMLResponse)
-async def providers_page(request: Request) -> HTMLResponse:
+def providers_page(request: Request) -> HTMLResponse:
     from maverick.provider_health import get as _health
 
     from .provider_readiness import workspace_readiness
@@ -7756,7 +7823,9 @@ async def audit_page(request: Request) -> HTMLResponse:
             "person": person,
             "people": [{"value": p, "label": helpers["person_label"](p)} for p in people],
             "agent": agent,
-            "agents": [{"value": a, "label": _idfmt.humanize(a)} for a in sorted(agent_set)],
+            # A person recorded as the actor is named as a person, not "User:...".
+            "agents": [{"value": a, "label": helpers["person_label"](a) if a.startswith("user:") else _idfmt.humanize(a)}
+                       for a in sorted(agent_set)],
             "q": q,
             "order": order,
             "can_admin": has_permission(request, "admin"),
@@ -7774,7 +7843,7 @@ async def audit_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/partner", response_class=HTMLResponse)
-async def partner_page(request: Request) -> HTMLResponse:
+def partner_page(request: Request) -> HTMLResponse:
     """The partner fleet console: every client deployment this partner
     operates -- health, latency, agent version, white-label theme, and the
     summed value ledgers. Reading is operate-tier; adding/removing tenants
@@ -7986,7 +8055,7 @@ async def external_agent_scorecard(request: Request, agent_id: str) -> HTMLRespo
 
 
 @app.get("/discovery", response_class=HTMLResponse, response_model=None)
-async def discovery_page(request: Request) -> HTMLResponse | RedirectResponse:
+def discovery_page(request: Request) -> HTMLResponse | RedirectResponse:
     """Inventory every governable surface the deployment exposes (tools, MCP
     servers, providers, channels, external agents). In areas navigation it
     is the Permissions page's Inventory tab."""
@@ -8002,7 +8071,7 @@ async def discovery_page(request: Request) -> HTMLResponse | RedirectResponse:
 
 
 @app.get("/simulate", response_class=HTMLResponse)
-async def simulate_page(request: Request) -> HTMLResponse:
+def simulate_page(request: Request) -> HTMLResponse:
     """Dry-run a proposed action: its risk + whether it would be gated, no run."""
     from . import simulate_choices
     from .control_plane import simulate_action
@@ -8085,7 +8154,7 @@ async def simulate_research_page(
 
 
 @app.get("/compartments", response_class=HTMLResponse)
-async def compartments_page(
+def compartments_page(
     request: Request,
     q: str = Query(default="", max_length=128),
     page: int = Query(default=1, ge=1, le=100_000),
@@ -8257,6 +8326,7 @@ async def agents_page(request: Request) -> HTMLResponse:
         "agents.html",
         {"agents": agents, "rejected_agents": rejected_agents,
          "selected": selected, "editable": editable, "creating": creating,
+         "unpublished_drafts": _unpublished_drafts(request) if editable else [],
          "model_options": model_options, "model_roles": model_roles,
          "published_work_available": published_work_available,
          "can_set_model_cost_tier": has_global_permission(request, "admin"),
@@ -8337,8 +8407,14 @@ def chat_specialist_choices(
     ]
     matches.sort(key=lambda choice: (not choice["label"].casefold().startswith(query), choice["label"].casefold()))
     # Each revision digests a whole specialist: only the page returned needs one.
-    items = [{"value": choice["value"], "label": choice["label"], "revision": dataclass_digest(choice["profile"])}
-             for choice in matches[:limit]]
+    from .product_operations_task_launch import specialist_readiness
+
+    readiness = specialist_readiness()
+    items = []
+    for choice in matches[:limit]:
+        ready, needs = readiness(choice["profile"])
+        items.append({"value": choice["value"], "label": choice["label"],
+                      "revision": dataclass_digest(choice["profile"]), "ready": ready, "needs": needs})
     return JSONResponse(
         {"context": current["context"], "items": items, "total": len(matches)},
         headers={"Cache-Control": "no-store, private"},
@@ -8478,7 +8554,7 @@ def model_picker_options() -> list[tuple[str, str]]:
 
 
 @app.get("/roles", response_class=HTMLResponse)
-async def roles_page(request: Request) -> HTMLResponse:
+def roles_page(request: Request) -> HTMLResponse:
     """The per-client roles editor: each core role (orchestrator, coder, ...)
     with an editable system-prompt addendum AND an editable per-role model
     (picked from the catalogue) + reasoning effort. ``?role=`` opens that role.
@@ -8812,7 +8888,7 @@ def _run_tree_context(request: Request) -> dict:
 
 
 @app.get("/safety", response_class=HTMLResponse)
-async def safety_page(request: Request) -> HTMLResponse:
+def safety_page(request: Request) -> HTMLResponse:
     """Shield activity: what the safety layer blocked, by stage and reason."""
     from collections import Counter
 
@@ -8901,7 +8977,7 @@ _COMPLIANCE_TABS = (("", "Coverage", "/compliance"), ("overview", "Overview", "/
 
 
 @app.get("/compliance", response_class=HTMLResponse)
-async def compliance_page(request: Request, tab: str = "") -> HTMLResponse:
+def compliance_page(request: Request, tab: str = "") -> HTMLResponse:
     """Auditor-ready control-coverage report (GDPR + EU AI Act + US frameworks).
 
     Org/system-level posture (like /safety), grouped by framework. The
@@ -8998,7 +9074,7 @@ async def compliance_set_owner(request: Request) -> RedirectResponse:
 
 
 @app.get("/compliance/policy-links", response_class=HTMLResponse)
-async def policy_publication_links_page(request: Request) -> HTMLResponse:
+def policy_publication_links_page(request: Request) -> HTMLResponse:
     """Review-gated evergreen public and private policy-link workspace."""
 
     require_permission(request, "operate")
@@ -9016,7 +9092,7 @@ async def policy_publication_links_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/compliance/scoping", response_class=HTMLResponse)
-async def compliance_scoping_page(request: Request) -> HTMLResponse:
+def compliance_scoping_page(request: Request) -> HTMLResponse:
     """Closed-questionnaire technology-risk compliance-scoping workbench."""
 
     require_permission(request, "operate")
@@ -9034,7 +9110,7 @@ async def compliance_scoping_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/compliance/scope-actions", response_class=HTMLResponse)
-async def compliance_scope_actions_page(request: Request) -> HTMLResponse:
+def compliance_scope_actions_page(request: Request) -> HTMLResponse:
     """Scope-derived control and evidence-task planning workbench."""
 
     require_permission(request, "operate")
@@ -9079,7 +9155,7 @@ def trc_continuous_evidence_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/plugins", response_class=HTMLResponse)
-async def plugins_page(request: Request) -> HTMLResponse:
+def plugins_page(request: Request) -> HTMLResponse:
     """Show discovery, configuration, trust-gate, and import status."""
     require_global_permission(request, "admin")
     try:
@@ -9104,6 +9180,7 @@ async def plugins_page(request: Request) -> HTMLResponse:
                 "install_enabled": _plugin_install_enabled(),
                 "install_env_forced_off": _plugin_install_env_state() is False,
                 "plugins_can_admin": has_global_permission(request, "admin"),
+                "workbench_enabled": _plugin_workbench_enabled(),
             },
         )
     discovery_errors = snapshot.get("discovery_errors") or []
@@ -9122,8 +9199,20 @@ async def plugins_page(request: Request) -> HTMLResponse:
             "install_enabled": _plugin_install_enabled(),
             "install_env_forced_off": _plugin_install_env_state() is False,
             "plugins_can_admin": has_global_permission(request, "admin"),
+            "workbench_enabled": _plugin_workbench_enabled(),
         },
     )
+
+
+def _plugin_workbench_enabled() -> bool:
+    """[plugins] workbench. Off: the page offers the setting and asks nothing.
+    An unreadable configuration still loads it, so the API can explain."""
+    try:
+        from maverick.config import load_config
+
+        return (load_config().get("plugins") or {}).get("workbench", False) is True
+    except Exception:
+        return True
 
 
 def _plugin_install_env_state() -> bool | None:
@@ -9323,7 +9412,7 @@ def _settle_plugins_quorum(approved: str | None) -> None:
 
 
 @app.get("/mcp", response_class=HTMLResponse)
-async def mcp_page(request: Request, saved: str = "") -> HTMLResponse:
+def mcp_page(request: Request, saved: str = "") -> HTMLResponse:
     """MCP servers: config.toml entries (read-only here) plus dashboard-added
     servers (overlay, removable). Admins add a new server from the form below —
     no config.toml editing needed."""
@@ -9932,7 +10021,7 @@ _PERMISSION_TABS = (("", "Permissions", "/permissions"), ("inventory", "Inventor
 
 
 @app.get("/permissions", response_class=HTMLResponse)
-async def permissions_page(
+def permissions_page(
     request: Request,
     q: str = Query(default="", max_length=128),
     state: str = Query(default="all"),
@@ -10001,10 +10090,11 @@ def _approval_source(provenance: str | None) -> str | None:
     if provenance == "external_agents":
         return "Outside agent"
     if provenance == "harness_refine":
-        # The agent is asking to change its OWN operating instructions.
-        # An approver must be able to see that at a glance, not read it as
-        # an ordinary task approval.
-        return "Agent wants to change its own instructions"
+        # A change to the standing instructions every agent follows. An
+        # approver must see that at a glance, not read it as an ordinary task
+        # approval. People suggest these (Learned page or CLI), so the label
+        # names the change, not an agent asking for itself.
+        return "Change to the instructions agents follow"
     if provenance == "assessment":
         return "Assessment review"
     if provenance == "plan":
@@ -10357,12 +10447,19 @@ def fleets_page(request: Request) -> HTMLResponse:
     # missing required action after the person has already assigned work.
     domains = {agent.domain for fleet in fleets for agent in fleet.agents if agent.domain}
     specialist_readiness: dict[str, dict] = {}
+    specialist_names: dict[str, str] = {}
     if domains:
         try:
             from maverick.domain import _disabled_suites, available_domains
             from maverick.domain_edit import _configured_tool_names, workflow_readiness
 
+            from .plain_labels import pack_display_name
+
             catalog = available_domains()
+            for domain in domains:
+                profile = catalog.get(domain)
+                if profile is not None:
+                    specialist_names[domain] = pack_display_name(domain, profile.persona, profile.description)
             known_tools = _configured_tool_names()
             disabled_suites = frozenset(_disabled_suites())
             for domain in domains:
@@ -10382,6 +10479,13 @@ def fleets_page(request: Request) -> HTMLResponse:
                          "fix_url": "/settings"}
                 for domain in domains
             }
+    # A hired specialist reads by its own name ("Government Invoice Prep"),
+    # not its pack id ("Gov invoice gov").
+    agent_labels = {
+        fleet.name: {agent.name: specialist_names[agent.domain]
+                     for agent in fleet.agents if agent.domain in specialist_names}
+        for fleet in fleets
+    }
     fleet_can_start = {
         fleet.name: any(
             not agent.domain
@@ -10405,6 +10509,7 @@ def fleets_page(request: Request) -> HTMLResponse:
         {
             "fleets": fleets,
             "specialist_readiness": specialist_readiness,
+            "agent_labels": agent_labels,
             "fleet_can_start": fleet_can_start,
             "role_options": role_options,
             "runs_by_fleet": runs_by_fleet,
@@ -10417,7 +10522,7 @@ def fleets_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/cache", response_class=HTMLResponse)
-async def cache_page(request: Request) -> HTMLResponse:
+def cache_page(request: Request) -> HTMLResponse:
     """In-process cache stats + purge buttons."""
     from maverick.cache import stats
 
@@ -10500,7 +10605,7 @@ def template_market_entries(principal: str | None = None) -> list[dict]:
 
 
 @app.get("/templates", response_class=HTMLResponse)
-async def templates_market_page(request: Request) -> HTMLResponse:
+def templates_market_page(request: Request) -> HTMLResponse:
     """Visual goal-templates marketplace: browse the catalog with ratings and
     one-click "use template" (prefills the chat form via query params — the
     goal never auto-starts)."""
@@ -11600,6 +11705,7 @@ def _chat_page_now(request: Request, compose_form: bool) -> HTMLResponse:
             "specialist_work_notice": SPECIALIST_NOTICE,
             "requested_specialist": requested_specialist,
             "submission_key": secrets.token_urlsafe(24),
+            "conversation_context": _conversation_context(request),
             # One truth: a missing, blocked or failed AI service disables the
             # composer; a saved-but-untested key still lets work start.
             "model_route_ready": workspace["verdict"] != "not_ready",
@@ -11737,6 +11843,17 @@ def _chat_threads(request: Request, w, *, active_root: int | None = None) -> lis
     return sorted(threads, key=lambda row: (not row["pinned"], -row["updated_at"]))
 
 
+def _is_web_conversation(w, goal_id: int) -> bool:
+    """A task started as a chat conversation (human help applies only there);
+    a starter sample or a scheduled run is not one."""
+    try:
+        from maverick.chat_threads import ChatThreads
+
+        return ChatThreads(w).binding(goal_id) is not None
+    except Exception:  # an unreadable binding keeps the panel, as before
+        return True
+
+
 def _thread_turns(w, goal) -> list:
     """Earlier turns of the goal's thread (older goals' messages and answers),
     for the page to render above the live turn. Never blocks the page."""
@@ -11748,6 +11865,16 @@ def _thread_turns(w, goal) -> list:
     except Exception:  # The history control exposes retry without losing this task.
         return []
 
+
+
+def _unpublished_drafts(request: Request) -> list:
+    try:
+        from .specialist_drafts import unpublished_drafts
+
+        return unpublished_drafts(request)
+    except Exception:  # the factory page renders without the list
+        log.warning("unpublished agent drafts could not be listed", exc_info=True)
+        return []
 
 
 def _director_run(profile: str, title: str, description: str, base_max_dollars: float | None = None):
@@ -12056,12 +12183,18 @@ async def chat_reply(
     root_id = _thread_root_id(parent)
     root = parent if root_id == parent.id else (w.get_goal(root_id) or parent)
     assert_goal_access(request, root)
+    from . import chat_decision_reply
+
+    if not files and await run_in_threadpool(chat_decision_reply.answer, request, bg, w, parent.id, message):
+        return RedirectResponse(f"/chat/goal/{parent.id}", status_code=303)
+    waiting = await run_in_threadpool(chat_decision_reply.context, request, w, parent.id)
     title = message.splitlines()[0].strip()[:GOAL_TITLE_MAX_LENGTH] or message[:GOAL_TITLE_MAX_LENGTH]
     from .attachment_submission import submit
 
     receipt = await submit(
         w, files, token=request.headers.get("Idempotency-Key") or submission_key or secrets.token_urlsafe(24),
-        title=title, description=message, parent_id=root_id,
+        title=title, parent_id=root_id,
+        description=f"{message}\n\n{waiting}"[:GOAL_DESCRIPTION_MAX_LENGTH] if waiting else message,
         owner=root.owner or "",
         domain=root.domain or "",
         project_id=root.project_id,
@@ -12070,6 +12203,14 @@ async def chat_reply(
         effect_guard=task_ai_guard(request, task_selection, task_model_context),
     )
     new_id = receipt["goal_id"]
+    try:
+        # The next message continues the work, so the earlier task's question
+        # stops waiting (its decision card is the way to answer it in place).
+        from maverick.decision_requests import close_for_next_message
+
+        close_for_next_message(w, parent.id, actor=caller_principal(request) or "user")
+    except Exception:  # noqa: BLE001 -- closing a stale question never blocks the reply
+        log.warning("could not close the earlier task's open decision", exc_info=True)
     conversation_id = _submission_conversation(w, receipt)
     _dispatch_goal(request, bg, new_id, conversation_id=conversation_id, receipt=receipt)
     return RedirectResponse(f"/chat/goal/{new_id}", status_code=303)
@@ -13504,11 +13645,12 @@ def _goal_deliverable(g, *, strict: bool = False):
 
 def _require_chat_answer_download(w, goal) -> None:
     """Apply the persisted deliverable release policy to a saved-answer export."""
+    from .answer_projection import has_saved_answer
     from .deliverable_policy import goal_gate as _goal_gate
 
     if goal.status in ("blocked", "failed"):
         raise HTTPException(status_code=409, detail="this task stopped before producing an answer to download")
-    if not goal.result:
+    if not has_saved_answer(goal.result):
         raise HTTPException(status_code=409, detail="this task has no answer to download yet")
     gate = _goal_gate(goal.domain)
     if gate is not None:
@@ -13543,11 +13685,12 @@ def _chat_answer_text(goal) -> str:
 
 
 def _historical_chat_answer_text(w, goal, turn) -> str:
+    from .answer_projection import has_saved_answer
     from .deliverable_policy import goal_gate as _goal_gate
 
     if goal.status in ("blocked", "failed"):
         raise HTTPException(status_code=409, detail="this task stopped before producing an answer to download")
-    if not turn.content:
+    if not has_saved_answer(turn.content):
         raise HTTPException(status_code=409, detail="this message has no answer to download")
     if _goal_gate(goal.domain) is None:
         return turn.content
@@ -13663,7 +13806,7 @@ def _chat_goal_page(request: Request, goal_id: int) -> HTMLResponse:
 
     from ._event_stream import TERMINAL_RUN_STATUSES
     from .answer_checks import answer_facts
-    from .answer_projection import validate_current, version_for
+    from .answer_projection import has_saved_answer, validate_current, version_for
     from .answer_run_details import read as read_run_details
 
     try:
@@ -13678,9 +13821,17 @@ def _chat_goal_page(request: Request, goal_id: int) -> HTMLResponse:
     stop = stop_payload(g.status, g.result, include_technical=show_technical)
 
     thread_turns = _thread_turns(w, g) if can_access_goal_principal(caller_principal(request), g) else []
-    from .chat_stop_visibility import stop_notes
+    from .chat_stop_visibility import public_turns, stop_notes
 
     thread_stop_notes = stop_notes(w, thread_turns)
+    selected_history_turn = None
+    turn_parameter = request.query_params.get("turn", "")
+    if (can_access_goal_principal(caller_principal(request), g)
+            and turn_parameter.isascii() and turn_parameter.isdecimal() and len(turn_parameter) <= 18):
+        selected_turn_id = int(turn_parameter)
+        if selected_turn_id > 0 and all(turn.id != selected_turn_id for turn in thread_turns):
+            selected = ChatThreads(w).selected_turns(g.id, turn_id=selected_turn_id)
+            selected_history_turn = next(iter(public_turns(w, selected)), None)
     thread_questions = {}
     for earlier_id in {turn.goal_id for turn in thread_turns}:
         earlier = w.get_goal(earlier_id)
@@ -13699,8 +13850,10 @@ def _chat_goal_page(request: Request, goal_id: int) -> HTMLResponse:
 
     context = {
             "goal": g,
+            "saved_answer_available": has_saved_answer(g.result),
             "can_download_chat_answer": can_download_answer,
             "chat_answer_download_note": download_note,
+            **_task_files_context(w, g, request),
             "chat_answer_text": _chat_answer_text(g),
             "answered_questions": [q for q in w.all_questions(goal_id) if q.answer is not None],
             "can_operate": not handed_off and has_permission(request, "operate") and (caller_principal(request) or "") == (g.owner or ""),
@@ -13720,6 +13873,8 @@ def _chat_goal_page(request: Request, goal_id: int) -> HTMLResponse:
             "conversation_context": _conversation_context(request),
             "latest_chat_goal_id": ChatThreads(w).latest(g.id),
             "thread_turns": thread_turns,
+            "selected_history_turn": selected_history_turn,
+            "web_conversation": _is_web_conversation(w, g.id),
             "thread_stop_notes": thread_stop_notes,
             "thread_downloads": _chat_history_download_states(request, w, thread_turns),
             "thread_questions": thread_questions,
@@ -13792,6 +13947,63 @@ def download_chat_answer(request: Request, goal_id: int, turn_id: int | None = N
             "X-Content-Type-Options": "nosniff",
         },
     )
+def _task_files_context(w, goal, request: Request) -> dict:
+    from .schedule_proposals_view import context as proposals_context
+    from .task_files_view import context as task_files_context
+
+    return {**task_files_context(w, goal, request_url=str(request.url)), **proposals_context(w, goal)}
+
+
+@app.get("/chat/goal/{goal_id}/task-files/{number}")
+def download_task_file(request: Request, goal_id: int, number: int,
+                       revision: int | None = Query(None, ge=1)) -> Response:
+    """One file this task saved, exactly as it saved it, with the same goal
+    access check as the task page and the answer's release rule."""
+    from maverick.task_files import TaskFileUnavailable, read_for_download
+
+    from .task_files_view import content_disposition, release_state
+
+    w = _world()
+    goal = w.get_goal(goal_id)
+    if goal is None:
+        raise HTTPException(status_code=404, detail="no such goal")
+    assert_goal_access(request, goal)
+    released, note = release_state(w, goal)
+    try:
+        if not released:
+            raise TaskFileUnavailable(note)
+        found, data = read_for_download(w, goal_id, number, completed_at=goal.completed_at, revision=revision)
+        current = w.get_goal(goal_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="no such goal")
+        assert_goal_access(request, current)
+        if (current.updated_at, current.completed_at) != (goal.updated_at, goal.completed_at):
+            raise TaskFileUnavailable("This task changed. Open it again before downloading the file.")
+        released, note = release_state(w, current)
+        if not released:
+            raise TaskFileUnavailable(note)
+    except TaskFileUnavailable as exc:
+        back = {"href": f"/chat/goal/{goal_id}", "label": "Back to the task"}
+        if not _wants_html(request):
+            return JSONResponse({"detail": str(exc)}, status_code=409)
+        return templates.TemplateResponse(
+            request, "error.html",
+            {"status": 409, "title": "This file can't be downloaded", "message": str(exc),
+             "path": request.url.path, "gate": "membership", "reauthenticate": "",
+             "feature": None, "action": back},
+            status_code=409)
+    return Response(
+        data,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": content_disposition(found.name),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+        },
+    )
+
+
 @app.get("/api/v1/chat/goal/{goal_id}/permissions")
 def chat_goal_permissions(request: Request, goal_id: int) -> dict:
     """Fresh task authority for a long-lived page; ownership is not a role."""
@@ -14259,7 +14471,7 @@ def cost_csv(request: Request, month: str | None = None) -> StreamingResponse:
     def generate():
         buf = _io.StringIO()
         writer = csv.writer(buf)
-        from maverick.cost_provenance import EXPORT_HEADERS, export_fields
+        from maverick.cost_provenance import EXPORT_HEADERS, export_fields, with_sources
         writer.writerow(
             [
                 "episode_id",
@@ -14272,6 +14484,10 @@ def cost_csv(request: Request, month: str | None = None) -> StreamingResponse:
                 "output_tokens",
                 "tool_calls",
                 *EXPORT_HEADERS,
+                # Readable copies of started_at/ended_at, added last so no
+                # existing column moves.
+                "started_at_utc",
+                "ended_at_utc",
             ]
         )
         yield buf.getvalue()
@@ -14282,11 +14498,16 @@ def cost_csv(request: Request, month: str | None = None) -> StreamingResponse:
 
         from .audit_actions_api import csv_safe
 
-        for episode in iter_episodes(w, owner=owner, since=start_ts, until=end_ts, finished_only=True):
+        def utc(ts):
+            return "" if ts is None else _dt.datetime.fromtimestamp(ts, _dt.timezone.utc).isoformat()
+
+        episodes = iter_episodes(w, owner=owner, since=start_ts, until=end_ts, finished_only=True)
+        for episode, source in with_sources(episodes):
             writer.writerow([episode.id, episode.goal_id, episode.started_at, episode.ended_at,
                              csv_safe(episode.outcome or ""),
                              "unknown" if episode.cost_dollars is None else f"{episode.cost_dollars:.6f}",
-                             episode.input_tokens, episode.output_tokens, episode.tool_calls, *export_fields(episode)])
+                             episode.input_tokens, episode.output_tokens, episode.tool_calls,
+                             *export_fields(episode, source), utc(episode.started_at), utc(episode.ended_at)])
             yield buf.getvalue()
             buf.seek(0)
             buf.truncate(0)
@@ -14294,12 +14515,12 @@ def cost_csv(request: Request, month: str | None = None) -> StreamingResponse:
         from maverick import practice_costs
 
         extra = practice_costs.export_row(practice_costs.summary(owner, since=start_ts, until=end_ts),
-                                          9 + len(EXPORT_HEADERS))
+                                          11 + len(EXPORT_HEADERS))
         if extra:
             writer.writerow(extra)
             yield buf.getvalue()
 
-    fname = f"maverick-cost-{month}.csv" if month else "maverick-cost-all.csv"
+    fname = f"lightwork-cost-{month}.csv" if month else "lightwork-cost-all.csv"
     return StreamingResponse(
         generate(),
         media_type="text/csv",
@@ -14486,6 +14707,7 @@ async def shell_copilot_js() -> FileResponse:
 @app.get("/static/lightwork-answer-panel.js")
 @app.get("/static/lightwork-approval-history.js")
 @app.get("/static/lightwork-chat-drafts.js")
+@app.get("/static/lightwork-chat-input.js")
 @app.get("/static/lightwork-conversation-inbox.js")
 @app.get("/static/lightwork-conversation-organization.js")
 @app.get("/static/lightwork-deliverable-bundles.js")
@@ -15074,7 +15296,7 @@ def graph_editor_page(request: Request, view: str = "") -> HTMLResponse:
 
 
 @app.get("/goal-builder", response_class=HTMLResponse)
-async def goal_builder_page(request: Request) -> HTMLResponse:
+def goal_builder_page(request: Request) -> HTMLResponse:
     """Drag-and-drop goal builder: compose a brief from blocks, then run it."""
     from .navigation_api import areas_redirect
 
@@ -15092,7 +15314,7 @@ _FLOW_ID = re.compile(r"[A-Za-z0-9_-]{1,120}")
 
 
 @app.get("/workflow-builder", response_class=HTMLResponse)
-async def workflow_builder_page(
+def workflow_builder_page(
     request: Request,
     template: str | None = None,
     edit: str | None = None,
@@ -15313,7 +15535,7 @@ def workflows_index_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/flows/analytics", response_class=HTMLResponse)
-async def flow_analytics_page(request: Request) -> HTMLResponse:
+def flow_analytics_page(request: Request) -> HTMLResponse:
     """Per-flow run analytics (volume, success rate, duration p50/p95, top
     errors). Data comes from /api/v1/flows/analytics client-side."""
     from maverick import flow
@@ -15325,7 +15547,7 @@ async def flow_analytics_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/connections", response_class=HTMLResponse)
-async def connections_page(request: Request) -> HTMLResponse:
+def connections_page(request: Request) -> HTMLResponse:
     """Manage named SaaS connections (base URL + sealed token) so connectors can
     be wired without env vars. CRUD + reachability test go through
     /api/v1/connections; the feature gate is enforced there."""
@@ -15375,7 +15597,7 @@ async def connections_page(request: Request) -> HTMLResponse:
     response_class=HTMLResponse,
     name="flow_designer_edit_page",
 )
-async def flow_designer_page(
+def flow_designer_page(
     request: Request, flow_id: str = "", from_template: str = ""
 ) -> Response:
     """The visual flow designer -- a canvas node editor + the natural-language
@@ -15427,7 +15649,7 @@ def _flow_designer_context(request: Request, flow_id: str, from_template: str) -
 
 
 @app.get("/flows/{flow_id}/runs/{run_id}", response_class=HTMLResponse)
-async def flow_run_page(request: Request, flow_id: str, run_id: str) -> HTMLResponse:
+def flow_run_page(request: Request, flow_id: str, run_id: str) -> HTMLResponse:
     """The run viewer: one flow run's node-by-node timeline, inputs/outputs
     (redacted), and the recovery actions (approve/reject, retry, retry from the
     failed step). Data comes from /api/v1/flows/runs/{run_id} client-side, so
@@ -15470,6 +15692,12 @@ def automations_page(request: Request) -> HTMLResponse:
         event_triggers_enabled = _events_enabled()
     except Exception:  # pragma: no cover
         event_triggers_enabled = False
+    try:
+        from maverick import flow as _flow
+
+        flows_enabled = _flow.enabled()
+    except Exception:  # pragma: no cover -- never block the page on the flow engine
+        flows_enabled = False
     # Real inventory counts for the page hero, owner-scoped exactly like the
     # /api/v1 lists the page renders from (fail-soft: an unreadable store just
     # counts as zero, never a 500).
@@ -15517,6 +15745,7 @@ def automations_page(request: Request) -> HTMLResponse:
             "triggers_enabled": feats.get("triggers", True),
             "import_enabled": import_enabled,
             "event_triggers_enabled": event_triggers_enabled,
+            "flows_enabled": flows_enabled,
             "schedule_count": schedule_count,
             "trigger_count": trigger_count,
             "event_trigger_count": event_trigger_count,
@@ -15526,7 +15755,7 @@ def automations_page(request: Request) -> HTMLResponse:
 
 
 @app.get("/embed-demo", response_class=HTMLResponse)
-async def embed_demo_page(request: Request) -> HTMLResponse:
+def embed_demo_page(request: Request) -> HTMLResponse:
     """Demo + honest usage notes for the <maverick-analytics> web component."""
     return templates.TemplateResponse(request, "embed_demo.html", {})
 
@@ -15547,7 +15776,7 @@ def _sparkline_points(values: list[float], width: int = 160, height: int = 36, p
 
 
 @app.get("/benchmarks", response_class=HTMLResponse)
-async def benchmarks_page(request: Request) -> HTMLResponse:
+def benchmarks_page(request: Request) -> HTMLResponse:
     """Continuous-benchmark history: this deployment's recorded runs only.
 
     Per-suite trend sparklines + a comparison table over the real
