@@ -786,6 +786,10 @@
       color: var(--text); font-size: var(--text-sm);
     }
     .service-banner p { margin: 0.2rem 0; }
+    .service-banner__disclosure > summary {
+      min-block-size: 44px; align-content: center; overflow-wrap: anywhere; cursor: pointer;
+    }
+    .service-banner__review { display: inline-flex; align-items: center; min-block-size: 44px; }
     .chat-shell .service-banner { border-radius: 0; }
     /* The Help menu: same popover as display preferences. */
     .help-menu__panel { display: flex; flex-direction: column; gap: var(--space-1); min-width: 16rem; }

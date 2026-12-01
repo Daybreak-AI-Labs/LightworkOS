@@ -2,10 +2,13 @@
 from uuid import uuid4
 
 from fastapi import Form
+from maverick import connections
 from maverick.paths import tenant_scope
 
+_WORKLIST_CONNECTIONS = ("worklist-renewable-drive", "worklist-secondary-drive")
 
-def install(app, world, tenant, principal):
+
+def _install_worklist(app, world, tenant, principal):
     @app.post("/__browser_fixture/worklist-task", include_in_schema=False)
     async def fixture_worklist_task():
         marker = uuid4().hex[:8]
@@ -15,6 +18,29 @@ def install(app, world, tenant, principal):
             goal_id = world.create_goal(title, "Synthetic worklist review", owner=principal)
             world.set_goal_status(goal_id, "done", result=f"{result_query}.")
         return {"goal_id": goal_id, "title": title, "result_query": result_query}
+
+    @app.post("/__browser_fixture/worklist-connections", include_in_schema=False)
+    async def fixture_worklist_connections():
+        with tenant_scope(tenant=tenant):
+            for name in _WORKLIST_CONNECTIONS:
+                record = connections.set_connection(name, connector="gdrive", owner=principal,
+                                                    expected_owner=principal)
+                connections.record_test_result(
+                    name, reachable=True, authenticated=False, status=401, outcome="sign_in_refused",
+                    expected_owner=principal, expected_revision=record["revision"],
+                )
+        return {"names": _WORKLIST_CONNECTIONS}
+
+    @app.delete("/__browser_fixture/worklist-connections", include_in_schema=False)
+    async def fixture_clear_worklist_connections():
+        with tenant_scope(tenant=tenant):
+            for name in _WORKLIST_CONNECTIONS:
+                connections.delete_connection(name, principal)
+        return {"cleared": True}
+
+
+def install(app, world, tenant, principal):
+    _install_worklist(app, world, tenant, principal)
 
     @app.post("/__browser_fixture/print", include_in_schema=False)
     async def fixture_print():

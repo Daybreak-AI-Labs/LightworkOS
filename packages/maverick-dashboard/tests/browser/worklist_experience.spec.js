@@ -6,23 +6,53 @@ test('Tasks keeps the search and controls above the work list on a phone', async
   const seeded = await request.post('/__browser_fixture/worklist-task');
   expect(seeded.ok()).toBe(true);
   const saved = await seeded.json();
-  await page.goto('/chat');
-  await page.locator('#cs-menu').click();
-  await page.getByRole('searchbox', {name: 'Filter recent chat titles'}).fill(saved.result_query);
-  await page.getByRole('link', {name: 'Find older chats and task contents', exact: true}).click();
-  const search = page.getByRole('searchbox', {name: 'Search tasks by title, request or saved result'});
-  await expect(search).toHaveValue(saved.result_query);
-  await expect(search).toBeInViewport();
-  await expect(page.locator('#run-search-status')).toContainText('1 matching task found');
-  const results = page.getByRole('tabpanel');
-  const task = results.getByRole('link', {name: saved.title, exact: true});
-  await expect(task).toBeInViewport();
-  const row = task.locator('xpath=ancestor::div[contains(@class,"g-row ") or @class="g-row"][1]');
-  await expect(row.getByRole('link', {name: 'Steps'})).toBeHidden();
-  await row.locator('summary').click();
-  await expect(row.getByRole('link', {name: 'Steps'})).toBeVisible();
-  expect(new URL(page.url()).searchParams.get('q')).toBe(saved.result_query);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  const degraded = '/__browser_fixture/worklist-connections';
+  try {
+    expect((await request.post(degraded)).ok()).toBe(true);
+    await page.goto('/chat');
+    const context = await page.locator('meta[name="lightwork-preference-context"]').getAttribute('content');
+    for (const [key, value] of [['theme', 'hicontrast'], ['font', 'dyslexic']]) {
+      const preference = await page.request.post('/api/v1/preferences/display', {
+        data: {key, value, context, device_only: true},
+      });
+      expect(preference.ok()).toBe(true);
+    }
+    await page.locator('#cs-menu').click();
+    await page.getByRole('searchbox', {name: 'Filter recent chat titles'}).fill(saved.result_query);
+    await page.getByRole('link', {name: 'Find older chats and task contents', exact: true}).click();
+    const search = page.getByRole('searchbox', {name: 'Search tasks by title, request or saved result'});
+    await expect(page.locator('body')).toHaveClass(/\btheme-hicontrast\b/);
+    await expect(page.locator('body')).toHaveClass(/\bfont-dyslexic\b/);
+    await expect(search).toHaveValue(saved.result_query);
+    await expect(search).toBeInViewport();
+    await expect(page.getByRole('tablist', {name: 'Show tasks'})).toBeInViewport({ratio: 1});
+    await expect(page.locator('#run-search-status')).toContainText('1 matching task found');
+    const results = page.getByRole('tabpanel');
+    const task = results.getByRole('link', {name: saved.title, exact: true});
+    await expect(task).toBeInViewport();
+
+    const notice = page.locator('#service-status-banner-connector');
+    const alertDetails = notice.locator('summary');
+    await expect(alertDetails).toContainText("can't be used right now");
+    await expect(alertDetails).toBeInViewport();
+    const review = notice.getByRole('link', {name: 'Review in Connections', exact: true});
+    await expect(review).toBeInViewport();
+    await expect(review).toHaveAttribute('href', '/connections');
+    const explanation = notice.getByText('everything else keeps working', {exact: false});
+    await expect(explanation).toBeHidden();
+    await alertDetails.press('Enter');
+    await expect(explanation).toBeVisible();
+    await alertDetails.press('Enter');
+
+    const row = task.locator('xpath=ancestor::div[contains(@class,"g-row ") or @class="g-row"][1]');
+    await expect(row.getByRole('link', {name: 'Steps'})).toBeHidden();
+    await row.locator('summary').click();
+    await expect(row.getByRole('link', {name: 'Steps'})).toBeVisible();
+    expect(new URL(page.url()).searchParams.get('q')).toBe(saved.result_query);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  } finally {
+    expect((await request.delete(degraded)).ok()).toBe(true);
+  }
 });
 
 test('Recent activity stays reachable from the top of a busy phone inbox', async ({page, request}) => {
