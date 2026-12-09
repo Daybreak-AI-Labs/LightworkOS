@@ -58,7 +58,7 @@ jobs:
             'packaging==26.3' 'pip-tools==7.7.0'
           python -I scripts/verify_constraint_closure.py
 
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - id: release-authority
         name: Verify the signed exact-release Python authority
