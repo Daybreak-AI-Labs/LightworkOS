@@ -9,4 +9,4 @@ description = "Lightwork native safety scanners (pure logic; shared by the Pytho
 unicode-normalization = "0.1"
 # Most detector patterns delegate to the linear regex backend; PEM uses the
 # bounded-repeat VM to avoid NFA expansion. Token boundaries are checked in code.
-fancy-regex = "0.20"
+fancy-regex = "0.21"
