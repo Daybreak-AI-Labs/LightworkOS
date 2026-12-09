@@ -377,7 +377,7 @@ jobs:
         with:
           ref: ${{ needs.validate-release-tag.outputs.sha }}
           persist-credentials: false
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Verify the published release without mutating it
         env:
           GH_TOKEN: ${{ github.token }}
@@ -669,7 +669,7 @@ jobs:
           PY
           (cd dist && sha256sum --check "maverick-release-${RELEASE_TAG}.sha256")
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign the immutable container digest (keyless, Sigstore)
         env:
           CONTAINER_DIGEST: ${{ needs.docker-image.outputs.digest }}
@@ -749,7 +749,7 @@ jobs:
               'import json,os; print(*[a["name"] for a in json.loads(os.environ["METADATA"])["assets"]], sep="\n")'
           )
       - name: Create the signed release as a draft
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           # The validation job resolves manual dispatches and tag pushes
           # to the same v* tag that every build job checked out.
